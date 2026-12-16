@@ -3,10 +3,10 @@ import re
 import unittest
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[1]
 SKILLS = ("goal-driver", "team")
 MD_LINK = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
-CODE_REF = re.compile(r"`((?:\.\./)?(?:references|templates|adapters|team/references|team/templates)/[^`\s<>]+)`")
+CODE_REF = re.compile(r"`((?:\.\./)?(?:references|templates|adapters|team/references|team/templates|goal-driver/references)/[^`\s<>]+)`")
 HEADING = re.compile(r"^#{1,6}\s+(.+)$", re.M)
 
 FORBIDDEN_TERMS = (
@@ -79,7 +79,8 @@ class DocLinksAndRefs(unittest.TestCase):
                     broken.append((str(md.relative_to(REPO)), target, "missing target"))
                     continue
                 if anchor and dest.is_file():
-                    slugs = {slugify(h) for h in HEADING.findall(dest.read_text(encoding="utf-8"))}
+                    dest_cleaned = re.sub(r"```.*?```", "", dest.read_text(encoding="utf-8"), flags=re.S)
+                    slugs = {slugify(h) for h in HEADING.findall(dest_cleaned)}
                     if anchor.lower() not in slugs:
                         broken.append((str(md.relative_to(REPO)), target, f"missing anchor #{anchor}"))
         self.assertEqual(broken, [], f"Broken internal links: {broken}")
@@ -87,15 +88,17 @@ class DocLinksAndRefs(unittest.TestCase):
     def test_skill_reference_paths_exist(self):
         missing = []
         for skill in SKILLS:
-            md = REPO / skill / "SKILL.md"
-            cleaned = re.sub(r"```.*?```", "", md.read_text(encoding="utf-8"), flags=re.S)
-            for ref in CODE_REF.findall(cleaned):
-                if "<" in ref or "*" in ref:
-                    continue
-                dest = (md.parent / ref).resolve()
-                if not dest.exists():
-                    missing.append((skill, ref))
-        self.assertEqual(missing, [], f"Missing referenced files in SKILL.md: {missing}")
+            skill_dir = REPO / skill
+            for md in sorted(skill_dir.rglob("*.md")):
+                cleaned = re.sub(r"```.*?```", "", md.read_text(encoding="utf-8"), flags=re.S)
+                for ref in CODE_REF.findall(cleaned):
+                    if "<" in ref or "*" in ref:
+                        continue
+                    # Backticked paths inside references/ or adapters/ may be relative to the skill root or the file itself.
+                    candidates = [(md.parent / ref).resolve(), (skill_dir / ref).resolve()]
+                    if not any(c.exists() for c in candidates):
+                        missing.append((str(md.relative_to(REPO)), ref))
+        self.assertEqual(missing, [], f"Missing referenced files in skill docs: {missing}")
 
     def test_no_removed_modes_or_personal_bleed(self):
         hits = []

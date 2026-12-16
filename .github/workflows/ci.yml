@@ -28,10 +28,13 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Compile check Python scripts
-        run: python -m compileall -q install.py team/scripts evals/behavioral
+        run: python -m compileall -q install.py team/scripts tests evals/behavioral
 
       - name: Run offline unittest suite
-        run: python -W ignore -m unittest discover -s team/scripts -p "test_*.py" -v
+        run: python -W default -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Verify behavioral evaluation fixtures
+        run: python evals/behavioral/run_fixtures.py --self-check
 
       - name: Install and uninstall smoke test
         shell: python

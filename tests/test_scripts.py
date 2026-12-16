@@ -1,4 +1,4 @@
-"""Offline tests for quota.py, self.py and preflight.py (no hc, no node, no quota). Run: python -m unittest test_scripts"""
+"""Offline tests for quota.py, self.py and preflight.py (no hc, no node, no quota). Run: python tests/test_scripts.py"""
 import json
 import os
 import contextlib
@@ -8,11 +8,13 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
-import preflight as P
-import quota as Q
-import self as S
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "team" / "scripts"))
+import preflight as P  # noqa: E402
+import quota as Q  # noqa: E402
+import self as S  # noqa: E402
 
 def win(id_, pct, reset_min=60, limited=False):
     return {"id": id_, "pct": pct, "resetsAt": time.time() * 1000 + reset_min * 60000, "limited": limited}
@@ -109,9 +111,19 @@ class Quota(unittest.TestCase):
     def test_unconfigured_exits_clean(self):
         rc, text = self._main()
         self.assertEqual(rc, 0)
-        self.assertIn("quota: not configured (set TEAM_QUOTA_CMD to enable live quota checks)", text)
+        self.assertIn("quota: not configured (set TEAM_QUOTA_CMD or TEAM_QUOTA_FILE to enable live quota checks)", text)
         rc, text = self._main("--json")
         self.assertEqual((rc, json.loads(text)), (0, {"source": "unconfigured", "tools": {}, "advice": []}))
+
+    def test_unknown_flag_rejected_and_help_succeeds(self):
+        err = io.StringIO()
+        with mock.patch("sys.argv", ["quota.py", "--bogus"]), contextlib.redirect_stderr(err):
+            rc = Q.main()
+        self.assertEqual(rc, 2)
+        out = io.StringIO()
+        with mock.patch("sys.argv", ["quota.py", "--help"]), contextlib.redirect_stdout(out):
+            rc = Q.main()
+        self.assertEqual(rc, 0)
 
     def test_quota_file_source(self):
         with tempfile.TemporaryDirectory() as d:
@@ -153,11 +165,12 @@ class Quota(unittest.TestCase):
             "claude": "not-a-dict",
             "gemini": {"windows": "not-a-list"},
             "grok": {"windows": [{"pct": "oops"}, {"id": "5h", "pct": "bad"}]},
+            "chatgpt": {"windows": [{"id": "5h"}]},
+            "opencode": {"windows": [{"id": "5h", "pct": float("nan")}]},
         }
         res = Q.summarize(bad)
-        self.assertEqual(res["claude"]["status"], "UNKNOWN")
-        self.assertEqual(res["gemini"]["status"], "UNKNOWN")
-        self.assertEqual(res["grok"]["status"], "OK")  # non-numeric pct defaults safely to 0 without crashing
+        for name in ("claude", "gemini", "grok", "chatgpt", "opencode"):
+            self.assertEqual(res[name]["status"], "UNKNOWN", name)
 
     def test_stale_quota_file_adds_staleness_advice(self):
         with tempfile.TemporaryDirectory() as d:
@@ -241,6 +254,31 @@ class Preflight(unittest.TestCase):
         self.assertNotIn("MISSING", joined)
         self.assertFalse(hasattr(P, "WANTED_AGY"))
 
+    def test_agy_models_skips_headers_and_accepts_provider_slashes(self):
+        sample = "Available models:\nmodel-id   provider\ngoogle/gemini-2.5-pro  Google\nClaude-Opus-4  Anthropic\nwarning: deprecated\n"
+        with mock.patch.object(P, "run", return_value=(0, sample)):
+            ids = P.agy_models()
+        self.assertEqual(ids, ["google/gemini-2.5-pro", "Claude-Opus-4"])
+
+    def test_flag_emission_matches_actual_help_spelling(self):
+        notes = []
+        with mock.patch.object(P, "version", return_value="2.0.0"), \
+                mock.patch.object(P, "help_for", return_value="  --model <M>\n  --permission-mode <MODE> auto\n  --disallowed-tools <T>\n"):
+            _, claude_line = P.check_claude(notes)
+        self.assertIn("--disallowed-tools", claude_line)
+        self.assertNotIn("--disallowedTools", claude_line)
+
+        with mock.patch.object(P, "version", return_value="1.0.0"), \
+                mock.patch.object(P, "help_for", return_value="  --model <M>\n  --auto\n  --prompt <P>\n"):
+            _, oc_line = P.check_opencode([])
+        self.assertIn("--model MODEL", oc_line)
+
+        with mock.patch.object(P, "version", return_value="1.0.0"), \
+                mock.patch.object(P, "help_for", return_value="  -m <M>\n  --sandbox\n"):
+            _, codex_line = P.check_codex([])
+        self.assertIn("-m MODEL", codex_line)
+        self.assertNotIn("--model MODEL", codex_line)
+
 
 class ApproverScope(unittest.TestCase):
     def test_refuses_cleanly_off_windows(self):
@@ -310,6 +348,24 @@ class PreflightMain(unittest.TestCase):
         self.assertEqual(rc, 0, text)
         self.assertIn("unverified=claude", text)
         self.assertIn("timed out", text)
+
+    def test_help_timeout_marks_cli_unverified(self):
+        def fake_help(p, *sub):
+            if p == "claude":
+                P.TIMED_OUT.add("claude")
+            return ""
+        out = io.StringIO()
+        with mock.patch.object(P, "version", side_effect=lambda p: {"git": "2.40.0", "claude": "1.0.0"}.get(p)), \
+                mock.patch.object(P, "run", return_value=None), \
+                mock.patch.object(P, "help_for", side_effect=fake_help), \
+                mock.patch.object(P, "agy_models", return_value=None), \
+                mock.patch.object(P.shutil, "which", return_value=None), \
+                mock.patch.object(P, "RECORD", P.Path(tempfile.gettempdir()) / "no-such-smoke.json"), \
+                contextlib.redirect_stdout(out):
+            rc = P.main([])
+        text = out.getvalue()
+        self.assertEqual(rc, 0, text)
+        self.assertIn("unverified=claude", text)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ Use when the user asks for a handover file for the next agent, or to end/stop pr
 
 ## Handover file (HANDOVER.md in the project root, or the path the user names)
 
-If an existing handover file is present, read it in full before rewriting, so you keep facts still true. Overwrite via a full rewrite only after that read; otherwise edit only the sections that changed. Keep it factual and short enough to read in one sitting. Sections in this order:
+If an existing handover file is present, read it in full before replacing it so you keep facts that are still true; if you only need an incremental update, read and edit just the sections that changed. Keep it factual and short enough to read in one sitting. Sections in this order:
 
 1. Header: what the system is, the stakes, where everything real is (every background doc by path, one line each), and the date/time written.
 2. Current state, first: what is running, what is stopped, what was disabled or paused, and the exact state of each running or dry-run process (jobs, queues, caches, last event). Say what is NOT live and confirm no external write or irreversible action happened, if true.

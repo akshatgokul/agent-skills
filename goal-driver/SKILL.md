@@ -25,7 +25,7 @@ Drives multi-step tasks from contract to verified completion across any harness 
 
 ## Model Gate & solo fast path
 
-- **Solo fast path:** For single-agent work with no `team` delegation and no external judge loop, do **not** block turn 1 asking for multi-model roles—use the current session's model (`author=current`) unless saved models already exist.
+- **Solo fast path:** For single-agent work with no `team` delegation and no external judge loop, do **not** block turn 1 asking for multi-model roles—continue on the current session's model (`author=current`). Saved models (`~/.agent-skills/models.md`) apply only when spawning external workers or a separate judge loop.
 - **When delegation or a judge loop is needed:** Follow `../team/references/gate.md` (precedence: `GOAL.md` -> current session -> `~/.agent-skills/models.md`; otherwise one short question with non-blocking defaults). Optional modes are never asked at the gate.
 - **Ordering:** Keep the resolved `user-chosen-models: ...` line in memory and write it as **line 1** when Start creates `GOAL.md` (if `GOAL.md` already exists, update line 1 directly).
 - **`never-judge` rule:** Never assign a `never-judge` model as judge, grader, or reviewer, even as a fallback.
@@ -47,8 +47,8 @@ Create `GOAL.md` in the project root (for non-project tasks, a writable notes pa
 ## 3. Stuck detection & recovery
 
 Distinguish genuine lack of progress from legitimate long-running builds/tests, external waits, or environmental failures:
-- **Same failure twice:** State a root-cause hypothesis, test it, and change approach rather than retrying blindly.
-- **Three failed attempts:** Delegate if authorised (`team`), escalate to a different approach, or—if human input is required—log under `Operator-needed` and move on.
+- **Same failure twice:** After two consecutive failed attempts with the same root error/failure mode (e.g., same test failure, same build error), state a root-cause hypothesis, test it, and change approach rather than retrying blindly.
+- **Three failed attempts:** After a third failed attempt on the same item, delegate if authorised (`team`), escalate to a different approach, or—if human input is required—log under `Operator-needed` and move on.
 - **Blocked is not stopped:** Continue independent backlog items; report `BLOCKED` only when no actionable item remains.
 - **No zero-progress turns:** Re-reading `GOAL.md`/plans without changing files or running a command, or polling a job with no state change, is a stuck turn—advance another item or end with `WAITING`.
 - **Repeated permission prompts (3x same class):** Stop approving one by one; fix the brief/allowlist or ask the user. A timed-out user prompt means "not yet"—never proceed on it.
@@ -67,7 +67,7 @@ Keep every turn's final message under ~1.5 KB:
 - **Evidence:** Exact verify command, exit code, key counts/output lines, changed paths, commit hashes (if any).
 - **Next & Operator-needed:** One next step; exact human actions or `none`.
 
-Report `GOAL COMPLETE` **only** when every backlog item is ticked, nothing is orphaned, high-risk changes received independent review (cross-family when available; state plainly if single-family or unavailable), and verification succeeded in **this** turn:
+Report `GOAL COMPLETE` **only** when every backlog item is ticked, nothing is orphaned, high-risk changes (auth, money, stored data, public APIs, or changes too large to review solo) received independent review (cross-family when available; state plainly if single-family or unavailable), and verification succeeded in **this** turn:
 - **Automated verifier exists:** Must run and pass this turn (pre-existing unrelated failures must be explicitly separated and documented, never hidden).
 - **No automated verifier / non-code artifact:** State the concrete manual/artifact check performed and what was not automatically tested; never fabricate test passes.
 - **Verifier cannot run or task is partially blocked:** Report `BLOCKED` or `PROGRESS`, never `GOAL COMPLETE`.

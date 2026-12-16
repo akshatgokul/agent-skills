@@ -4,7 +4,7 @@ Only for Hermes Agent users. The core `goal-driver` skill works without any of t
 
 ## `/goal` Ralph loop and the judge
 
-- `/goal <text>` is Hermes' Ralph loop. After EVERY turn a small judge reads only the goal text, any contract/subgoals/gates and the last ~4 KB of your final response, and answers done, continue, blocked or wait. This is why the final message format in `SKILL.md` section 6 matters.
+- `/goal <text>` is Hermes' Ralph loop. After EVERY turn a small judge reads only the goal text, any contract/subgoals/gates and the last ~4 KB of your final response, and answers done, continue, blocked or wait. This is why the final message format in `SKILL.md` section 5 matters.
 - The judge model is `auxiliary.goal_judge` in Hermes config. Set it to `JUDGE_MODEL` from the gate (a different family from the author), with `hermes config set`, never by hand-editing. Recheck it against the gate answer after every config change. Verify the judge end to end on the first real loop.
 - Turn budget: set `goals.max_turns` high (for example 100000; 0 falls back to 20). The loop ends on done, blocked, a gate that exhausts its retries, or `/goal pause|clear`; state survives `/resume`. With no practical cap, a wrong judge is not caught by a budget, so the stuck rules in `SKILL.md` section 3 matter.
 - A `never-judge` model is never the judge, not even through a fallback chain. If a config or fallback routes the judge to one, fix or flag it.
@@ -34,4 +34,4 @@ Work that must continue after the chat ends or waits hours or days: ONE `cronjob
 
 ## Herdr users
 
-If you also run Herdr, load `team` and read its `references/adapters/herdr.md` for terminal identity and `--parent`.
+If you also run Herdr, load `team` and read `../team/references/adapters/herdr.md` for terminal identity and `--parent`.

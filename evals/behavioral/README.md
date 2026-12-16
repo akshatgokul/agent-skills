@@ -1,6 +1,6 @@
 # Behavioral Evaluation Harness
 
-The offline `unittest` suite (`team/scripts/test_*.py`) proves that `track.py`, `install.py`, `preflight.py`, `quota.py`, `receipt.py`, and `approver.py` behave deterministically. It does **not** by itself measure whether the `goal-driver` and `team` skill instructions improve real coding-agent outcomes.
+The offline `unittest` suite (`tests/test_*.py`) proves that `track.py`, `install.py`, `preflight.py`, `quota.py`, `receipt.py`, and `approver.py` behave deterministically. It does **not** by itself measure whether the `goal-driver` and `team` skill instructions improve real coding-agent outcomes.
 
 This directory provides a lightweight, reproducible fixture generator and evaluation protocol for comparing three configurations on identical temporary Git repositories:
 

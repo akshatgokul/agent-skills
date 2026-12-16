@@ -6,7 +6,8 @@ The user accepts some risk in exchange for fewer interruptions. Match the mode t
 |---|---|---|
 | Normal coding (default) | `<auto>`. Where an auto mode refuses (for example a sandbox requirement the OS lacks, common on Windows), use `<accept-edits>`. | `<auto>` if it has a safety check; otherwise `<accept-edits>`. |
 | Live credentials, real data, or deploy and infrastructure scripts within reach | `<accept-edits>` plus an allow-list of the one test command (for example `--allowedTools "Bash(<test command>)"` where supported) | `<accept-edits>`; no blanket auto flag |
-| Read-only review | `<plan>` | `<plan>` where available |
+| Read-only design question / Panel mode (no file writes, no commands) | `<plan>` | `<plan>` where available |
+| Code or adversarial review in a throwaway copy (`TRACK review`, writes `.team/result.md` / runs repros) | `<accept-edits>` (interactive or headless) in the throwaway worktree | `<accept-edits>` in the throwaway worktree |
 | `bypassPermissions`, `--dangerously-skip-permissions` | Only if the user says so for this task | Only if the user says so |
 
 A worktree protects files, not the machine: a sibling's commands can still reach the network and other folders. Prefer a CLI whose auto mode runs a safety check on each action when a mistake would be costly. A CLI whose auto flag has no safety check is for the overflow case only, and use it only when the user chose it (or the chosen models are all out).

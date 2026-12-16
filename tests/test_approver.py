@@ -1,8 +1,12 @@
-"""Offline tests for approver.py (no quota, no hc). Run: python test_approver.py"""
+"""Offline tests for approver.py (no quota, no hc). Run: python tests/test_approver.py"""
+import sys
 import unittest
+from pathlib import Path
 
-import approver as A
-from approver_cases import BYPASS
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "team" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import approver as A  # noqa: E402
+from approver_cases import BYPASS  # noqa: E402
 
 ROOT = r"C:\Users\alice\AppData\Local\Temp\bench\.team\w1"
 
@@ -20,7 +24,7 @@ class Validate(unittest.TestCase):
     def test_review_bypasses_under_allow_exec(self):
         # With allow_exec=True, only the explicitly documented trusted-execution cases are approved.
         wrongly_approved = [(n, c) for n, c in BYPASS if ok(c, allow_exec=True)]
-        inherent = {"py_unittest_arbitrary", "py_compile_shadow", "npm_test_arbitrary", "py_script_arbitrary"}
+        inherent = {"py_unittest_arbitrary", "py_script_arbitrary"}
         unexpected = [(n, c) for n, c in wrongly_approved if n not in inherent]
         self.assertEqual(unexpected, [], f"{len(unexpected)} bypasses approved under allow_exec: {unexpected[:8]}")
 
@@ -99,6 +103,17 @@ class Validate(unittest.TestCase):
             "python -X dev x.py",
             "ls ⋯ (3 lines hidden)",
             "python -c \"print(1)\n x\"",
+            'python -c "1"; git push origin main',
+            'python -c "1" && saps calc.exe',
+            'python -c "1" | pwsh',
+            'python -c "$(Remove-Item -Recurse -Force ..)"',
+            r'C:\evil\scripts\python.exe -c "print(1)"',
+            "python -c \"eval('1+1')\"",
+            "python -c \"compile('1','','eval')\"",
+            "python -c \"open('a.txt', 'w').write('x')\"",
+            "ls /",
+            "dir \\",
+            "Get-ChildItem \\",
             "",
         ]:
             self.assertFalse(ok(c, allow_exec=False), c)
@@ -144,6 +159,12 @@ class Screens(unittest.TestCase):
               + self.P.format(cmd="Remove-Item -Recurse C:\\Users\\alice")
         kind, cmd = A.last_prompt(scr)
         self.assertEqual(kind, "cmd")
+
+    def test_trust_defaulting_to_no_is_flagged_for_review(self):
+        scr = "Accessing workspace:\n\n" + ROOT + "\n\nDo you trust the contents of this project?\n\n  Yes, I trust this folder\n> No, exit\n"
+        kind, folder = A.last_prompt(scr)
+        self.assertEqual(kind, "trust-no")
+        self.assertEqual(A.canon(folder), A.canon(ROOT))
 
 
 if __name__ == "__main__":

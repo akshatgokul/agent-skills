@@ -25,7 +25,7 @@ Use for a change touching money, auth, stored data or a public API, or a design 
 
 ## Panel for hard-to-reverse decisions
 
-Already covered in SKILL.md ("panel mode", `routing.md`): two families answer the same question independently and read-only, then you compare. Add this check: if both agree, still ask what would make them both wrong; if they disagree, settle it with a run, otherwise the user breaks the tie.
+Covered in `references/routing.md` ("Panel mode"): two families answer the same question independently and read-only, then you compare. Add this check: if both agree, still ask what would make them both wrong; if they disagree, settle it with a run, otherwise the user breaks the tie.
 
 ## Advisor checkpoints (cheap second opinion)
 

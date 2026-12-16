@@ -1,8 +1,11 @@
 """Edge cases for approver.path_problem/validate found in review (dot runs, quoted paths with spaces).
-Existing tests in test_approver.py are untouched. Run: python -m unittest test_approver_edge"""
+Existing tests in test_approver.py are untouched. Run: python tests/test_approver_edge.py"""
+import sys
 import unittest
+from pathlib import Path
 
-import approver as A
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "team" / "scripts"))
+import approver as A  # noqa: E402
 
 ROOT = r"C:\Users\alice\AppData\Local\Temp\bench\.team\w1"
 
