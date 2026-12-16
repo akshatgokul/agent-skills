@@ -9,11 +9,14 @@ A growing collection of model-agnostic skills for coding agents. Each skill is a
 | [`goal-driver`](goal-driver/SKILL.md) | Disciplined long-running execution: a `GOAL.md` contract (outcome, verify command, backlog, stop-when), stuck-detection rules, verification before "done", compact status messages, handover and shutdown. | nothing; pairs with `team` |
 | [`team`](team/SKILL.md) | Multi-agent work without chaos: isolated git worktrees (`track.py`), written briefs, `--own` boundaries, cross-family review, run receipts, hidden-oracle grading, and `verify`-before-`apply` integration. | git, Python 3.10+ |
 
-`goal-driver` reads its sibling `team/` (scripts and references), so install them together. More skills will be added; each skill folder stands alone unless its table row says otherwise.
+`goal-driver` reads its sibling `team/` (scripts and references), so install them together. **For most tasks, just invoke `goal-driver`** — it handles single-agent discipline and automatically pulls in `team` whenever parallel work, hard architecture, or a cross-family review is triggered. Invoke `team` directly only when you want parallel worktrees or a cross-family review without a `GOAL.md` loop.
 
-### Adding a skill
+<details>
+<summary>Adding a skill</summary>
 
 Create `<skill-name>/SKILL.md` with `name` and `description` frontmatter, keep harness-specific mechanics in `<skill-name>/references/adapters/`, add scripts with their tests under `<skill-name>/scripts/`, and add a row to the table above and to the compatibility notes if it has OS limits.
+
+</details>
 
 ## Installation
 
@@ -55,10 +58,10 @@ Checked against this repo: it finds both skills and copies the full folders (scr
 
 ```bash
 git clone https://github.com/akshatgokul/agent-skills ~/.agent-skills
-python3 ~/.agent-skills/install.py --target ~/.claude/skills --symlink    # `python` on Windows
+python3 ~/.agent-skills/install.py --target ~/.claude/skills --symlink --init-models    # `python` on Windows
 ```
 
-`install.py` flags: `--target DIR` (required), `--skills NAME...` (default: all), `--symlink` (so `git pull` updates the install; on Windows it needs Developer Mode or an elevated shell, otherwise it says so and you use the default copy), `--force` (replace existing skill folders), `--uninstall`, `--no-preflight`, `--native` (passed to preflight). Selecting `goal-driver` also installs `team`, with a notice.
+`install.py` flags: `--target DIR` (required unless running `--init-models` alone), `--skills NAME...` (default: all), `--symlink` (so `git pull` updates the install; on Windows it needs Developer Mode or an elevated shell, otherwise it says so and you use the default copy), `--force` (replace existing skill folders), `--init-models` (one-time interactive setup that saves your model choices to `~/.agent-skills/models.md`), `--models-file PATH` (custom preset path for `--init-models`), `--uninstall`, `--no-preflight`, `--native` (passed to preflight). Selecting `goal-driver` also installs `team`, with a notice.
 
 ### Option 3: Manual install
 
@@ -79,7 +82,10 @@ python3 <skills-dir>/team/scripts/preflight.py            # `python` on Windows
 python3 <skills-dir>/team/scripts/preflight.py --native    # native subagents, no agent CLI on PATH
 ```
 
-It only runs `--version`/`--help`/status commands (no quota). A healthy install looks like this (illustrative; your versions and CLIs differ):
+It only runs `--version`/`--help`/status commands (no quota). `note:` lines are informational, and "smoke test: NEEDED" is normal on a fresh install (the agent runs it on first use). A `PROBLEM:` line (no `git`, Python older than 3.10, no agent CLI and no `--native`) means fix that first.
+
+<details>
+<summary>Sample healthy <code>preflight.py</code> output</summary>
 
 ```text
 linux, git 2.43.0, python 3.12.3, claude 2.1.0, agy -, codex 0.20.0, opencode -, grok -
@@ -100,7 +106,9 @@ runner tmux (wrap one of the CLI lines above):
 smoke test: NEEDED before real work (references/recovery.md)
 ```
 
-`note:` lines are informational, and "smoke test: NEEDED" is normal on a fresh install (the agent runs it on first use). A `PROBLEM:` line (no `git`, Python older than 3.10, no agent CLI and no `--native`) means fix that first. `MODEL` and `EFFORT` stay placeholders: you fill them at the gate.
+`MODEL` and `EFFORT` stay placeholders: you fill them once with `--init-models` or at the gate.
+
+</details>
 
 ### Updating and uninstalling
 
@@ -108,7 +116,10 @@ Symlinked install: `git -C ~/.agent-skills pull`. Copied install: pull the clone
 
 ## First run
 
-Both skills start with a **Model Gate**: no model is chosen for you, so before any code is written the agent stops and asks at most two questions: (1) which models fill the roles (author, reviewer, judge, optional overflow and never-judge), and (2) which optional modes to force on (Reframe, Ambitious gated goal, Overnight contract, Entropy swarm; none selected is fine). It asks once per session and records the answer in `GOAL.md`.
+Both skills enforce a **Model Gate**: no model is ever chosen for you. You have two ways to answer it:
+
+1. **Configure once (recommended):** run `python3 ~/.agent-skills/install.py --init-models` (`python` on Windows). It saves your choices to `~/.agent-skills/models.md`. Future sessions inherit that preset automatically with a one-line confirmation (say `"change models"` anytime to override, or edit/delete the file).
+2. **Or pick per session:** if `~/.agent-skills/models.md` does not exist, the agent stops before writing code and asks at most two questions: (1) which models fill the roles, and (2) which optional modes to force on (Reframe, Ambitious gated goal, Overnight contract, Entropy swarm; none is fine).
 
 ```text
 you:    Use the goal-driver skill for: add retry logic to the sync client, verify with `pytest tests/sync`.
@@ -117,7 +128,7 @@ you:    author=<MODEL_A> effort <EFFORT>; judge and review=<MODEL_B>; no overflo
 agent:  Recorded in GOAL.md. Baseline: `pytest tests/sync` ... starting item 1.
 ```
 
-Use real model ids from your CLI's own listing (the `<...>` values above are placeholders). "Same as last GOAL.md" is a valid answer. Details: `team/references/gate.md`.
+Use real model ids from your CLI's own listing (the `<...>` values above are placeholders). `"Same as last GOAL.md"` is also a valid answer. Details: `team/references/gate.md`.
 
 ## Compatibility
 
@@ -132,7 +143,16 @@ Use real model ids from your CLI's own listing (the `<...>` values above are pla
 
 Harness adapters: `goal-driver/references/adapters/hermes.md` (Hermes `/goal` loop, judge config, cron) and `team/references/adapters/native-subagents.md` (Claude Code, Antigravity, Codex, OpenCode, Pi, OpenClaw).
 
-## `track.py`: isolated worktrees with a verify-before-apply gate
+## Security note on `approver.py`
+
+`team/scripts/approver.py` is an optional, Windows-only helper that presses enter on plainly safe permission prompts in an interactive terminal driven through Herdr's `hc`. It is an **accident guard, not a sandbox**: auto-approving `python script.py`, `pytest` or `python -c` executes code the agent wrote. Use it only on throwaway worktrees of repositories you trust, where no credentials or real data are reachable. The core skills never require it, and it exits with a message on macOS and Linux.
+
+The skills' safety defaults apply everywhere: never touch production, credentials, live accounts, money or irreversible actions (push, publish, deploy, deletion outside the repo) without explicit confirmation.
+
+## Internals & reference
+
+<details>
+<summary>Under the hood: <code>track.py</code>, <code>receipt.py</code>, <code>quota.py</code></summary>
 
 Only Python 3.10+ and git. Worktrees live in `.team/NAME` (hidden through `.git/info/exclude`; your branch, index and stash are never touched). `--own` declares which paths a writer may change; `check` flags anything outside. `apply` refuses unless `verify` passed on the track's current files, and any later edit invalidates that stamp.
 
@@ -146,28 +166,30 @@ python team/scripts/track.py apply impl && python team/scripts/track.py drop imp
 
 Other helpers: `receipt.py` (runner-agnostic run receipts: `receipt.py impl --tool claude --model MODEL --seconds 840`), `quota.py` (optional: set `TEAM_QUOTA_CMD` or `TEAM_QUOTA_FILE` to a source of quota JSON; unset it prints "not configured" and exits 0).
 
-## Tests
+</details>
+
+<details>
+<summary>Tests</summary>
 
 ```bash
 python -W ignore -m unittest discover -s team/scripts -p "test_*.py" -v   # from the repo root; includes test_install.py (install.py)
 ```
 
-About 130 offline tests; the `track.py` suite makes real git repositories, so it takes a minute or two (longer on Windows, where spawning git is slow). No network, no agent CLI and no quota are needed.
+About 135 offline tests; the `track.py` suite makes real git repositories, so it takes a minute or two (longer on Windows, where spawning git is slow). No network, no agent CLI and no quota are needed.
 
-## Security note on `approver.py`
+</details>
 
-`team/scripts/approver.py` is an optional, Windows-only helper that presses enter on plainly safe permission prompts in an interactive terminal driven through Herdr's `hc`. It is an **accident guard, not a sandbox**: auto-approving `python script.py`, `pytest` or `python -c` executes code the agent wrote. Use it only on throwaway worktrees of repositories you trust, where no credentials or real data are reachable. The core skills never require it, and it exits with a message on macOS and Linux.
-
-The skills' safety defaults apply everywhere: never touch production, credentials, live accounts, money or irreversible actions (push, publish, deploy, deletion outside the repo) without explicit confirmation.
-
-## Layout
+<details>
+<summary>Repository layout</summary>
 
 ```text
-install.py     installs, updates and removes the skills (copy or symlink), then runs preflight
+install.py     installs, updates and removes the skills (copy or symlink), runs preflight, optional --init-models
 goal-driver/   SKILL.md, references/{goal-template,handover-and-shutdown}.md, references/adapters/hermes.md
 team/          SKILL.md, references/ (gate, optional-modes, routing, patterns, brief-snippets, permissions, recovery, adapters/),
                scripts/ (track, preflight, receipt, quota, approver, self + tests, incl. test_install.py for ../install.py), templates/ (brief, review, bakeoff/)
 ```
+
+</details>
 
 ## License
 

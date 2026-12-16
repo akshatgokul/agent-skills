@@ -7,10 +7,12 @@
   install.py --target DIR --uninstall            remove the skill folders from DIR (all, or those named by --skills)
   install.py --target DIR --no-preflight         skip the preflight run after installing `team`
   install.py --target DIR --native               pass --native to preflight (native subagents, no agent CLI on PATH)
+  install.py --init-models                       save your default model choices once to ~/.agent-skills/models.md
+  install.py --init-models --models-file PATH    save model choices to a custom preset file
 
 DIR is your harness's skills folder (see README.md), e.g. ~/.claude/skills or ~/.agents/skills.
 `goal-driver` reads `../team/` (scripts, references), so selecting it also installs `team`.
-Works on Windows, macOS and Linux. It never chooses a model and never touches anything but the skill folders it names.
+Works on Windows, macOS and Linux. It never chooses a model and never touches anything but the skill folders it names (and the preset file when --init-models is passed).
 """
 import argparse
 import os
@@ -23,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".smoke.json", ".team")
 REQUIRES = {"goal-driver": "team"}  # skill -> the sibling it needs installed beside it
+DEFAULT_MODELS_FILE = "~/.agent-skills/models.md"
 
 
 def discover(root=ROOT):
@@ -132,9 +135,63 @@ def run_preflight(target, native):
     return subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode
 
 
+def format_models_line(author, review="", judge="", overflow="", never_judge="", modes=""):
+    """Build the canonical user-chosen-models line used by goal-driver and team."""
+    author = author.strip()
+    if not author:
+        raise ValueError("AUTHOR_MODEL is required; no model is chosen automatically")
+    review = review.strip() or "none"
+    judge = judge.strip() or "none"
+    overflow = overflow.strip() or "none"
+    never_judge = never_judge.strip() or "none"
+    modes = modes.strip() or "default"
+    return (
+        f"user-chosen-models: author={author}, judge={judge}, review={review}, "
+        f"overflow={overflow}, never-judge={never_judge}, modes: {modes}"
+    )
+
+
+def init_models(models_file, input_fn=None):
+    """Interactively prompt the user for model roles and write a persistent preset file."""
+    if input_fn is None:
+        input_fn = input
+    print(f"\nOne-time model setup -> {models_file}")
+    print("No model is chosen automatically. Use model ids from your CLI's own listing (blank = none/default).")
+    if models_file.is_file():
+        for line in models_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.strip().startswith("user-chosen-models:"):
+                print(f"Current preset: {line.strip()}")
+                break
+    try:
+        author = input_fn("AUTHOR_MODEL (required, e.g. <model-id> [effort]): ")
+        if not author.strip():
+            print("error: AUTHOR_MODEL is required; preset not written.", file=sys.stderr)
+            return 1
+        review = input_fn("REVIEW_MODEL (different family recommended; blank for none): ")
+        judge = input_fn("JUDGE_MODEL (for goal-driver loops; blank for none): ")
+        overflow = input_fn("OVERFLOW_MODEL (optional quota backup; blank for none): ")
+        never_judge = input_fn("never-judge (models excluded from judging/review; blank for none): ")
+        modes = input_fn("Forced modes (e.g. Reframe, Overnight contract; blank for default): ")
+    except (EOFError, KeyboardInterrupt):
+        print("\ncancelled; preset not written.", file=sys.stderr)
+        return 1
+
+    line = format_models_line(author, review, judge, overflow, never_judge, modes)
+    models_file.parent.mkdir(parents=True, exist_ok=True)
+    content = (
+        "# Default model choices for goal-driver and team skills.\n"
+        "# Inherited automatically by the Model Gate unless GOAL.md or the current session overrides it.\n"
+        "# Edit this file, delete it, or rerun `install.py --init-models` to change.\n\n"
+        f"{line}\n"
+    )
+    models_file.write_text(content, encoding="utf-8")
+    print(f"\nSaved {models_file}:\n  {line}")
+    return 0
+
+
 def main(argv=None, root=ROOT):
     ap = argparse.ArgumentParser(prog="install.py", description="Install or remove the agent skills in this repository.")
-    ap.add_argument("--target", required=True, help="your harness's skills folder, e.g. ~/.claude/skills or ~/.agents/skills")
+    ap.add_argument("--target", help="your harness's skills folder, e.g. ~/.claude/skills or ~/.agents/skills")
     ap.add_argument("--skills", nargs="+", metavar="NAME", help="only these skills (default: all)")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--symlink", action="store_true", help="link instead of copy, so `git pull` updates the install")
@@ -143,7 +200,16 @@ def main(argv=None, root=ROOT):
     ap.add_argument("--uninstall", action="store_true", help="remove the skill folders from --target")
     ap.add_argument("--no-preflight", action="store_true", help="do not run team/scripts/preflight.py after installing")
     ap.add_argument("--native", action="store_true", help="pass --native to preflight (native subagents, no agent CLI on PATH)")
+    ap.add_argument("--init-models", action="store_true", help="save your default model choices once to ~/.agent-skills/models.md")
+    ap.add_argument("--models-file", default=DEFAULT_MODELS_FILE, metavar="PATH", help="preset file for --init-models (default: ~/.agent-skills/models.md)")
     args = ap.parse_args(argv)
+
+    if not args.target and not args.init_models:
+        ap.error("--target is required (unless running --init-models alone)")
+
+    models_file = Path(os.path.expandvars(args.models_file)).expanduser().resolve()
+    if not args.target:
+        return init_models(models_file)
 
     target = Path(os.path.expandvars(args.target)).expanduser().resolve()
     available = discover(root)
@@ -180,6 +246,10 @@ def main(argv=None, root=ROOT):
         return 1
     if not args.no_preflight and "team" in done:
         run_preflight(target, args.native)  # informational: PROBLEM lines tell the user what to fix; install itself succeeded
+    if args.init_models:
+        rc = init_models(models_file)
+        if rc != 0:
+            return rc
     print(f"\nInstalled in {target}. Next: tell your agent \"use the goal-driver skill for: <task>\" or \"use the team skill to ...\".")
     return 0
 

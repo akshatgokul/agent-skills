@@ -19,7 +19,7 @@ The FIRST action after loading this skill is to ask the user (your harness's que
 1. Model roles: `AUTHOR_MODEL`, `JUDGE_MODEL` (a different family from the author), `REVIEW_MODEL`, optional `OVERFLOW_MODEL` and `never-judge`, plus extras (thinking budget, parallel workers).
 2. Modes to force on from turn 1 (multi-select): Reframe / Ambitious gated goal / Overnight contract / Entropy swarm. Nothing selected = default: every mode still applies by its own trigger.
 
-**Skip Rule:** if `user-chosen-models:` is already in GOAL.md or was answered this session, inherit it and do not ask again (`team` obeys the same rule). The user may answer "same as last GOAL.md" or name a preset file; read the line, show it back in one line, proceed. Never invent a model; "you pick" or silence is not an answer: ask once more, then say a choice is needed. Nothing else happens until the gate is settled.
+**Skip Rule:** if `user-chosen-models:` is already in GOAL.md, was answered this session, or is saved in `~/.agent-skills/models.md` (created via `install.py --init-models` or by hand), inherit it (in that precedence order), show it back in one line (noting they can say "change models" to override), and do not ask again (`team` obeys the same rule). The user may also answer "same as last GOAL.md" or name a preset file; read the line, show it back in one line, proceed. Never invent a model and never create or edit `~/.agent-skills/models.md` unasked; "you pick" or silence is not an answer: ask once more, then say a choice is needed. Nothing else happens until the gate is settled.
 
 Record in GOAL.md line 1: `user-chosen-models: author=..., judge=..., review=..., overflow=..., never-judge=..., modes: ...`. The answer overrides every default here.
 

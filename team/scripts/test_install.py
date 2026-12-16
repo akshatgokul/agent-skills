@@ -203,5 +203,50 @@ class Preflight(Base):
         self.assertEqual(run.call_count, 1)
 
 
+class InitModels(Base):
+    def test_writes_preset_file_standalone(self):
+        preset = Path(self._tmp.name) / "models.md"
+        answers = iter(["model-a high", "model-b", "model-b", "", "model-c", ""])
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("builtins.input", side_effect=answers), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = I.main(["--init-models", "--models-file", str(preset)])
+        self.assertEqual(rc, 0, err.getvalue())
+        text = preset.read_text(encoding="utf-8")
+        self.assertIn(
+            "user-chosen-models: author=model-a high, judge=model-b, review=model-b, overflow=none, never-judge=model-c, modes: default",
+            text,
+        )
+
+    def test_blank_author_refuses_to_write(self):
+        preset = Path(self._tmp.name) / "models.md"
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("builtins.input", return_value="   "), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = I.main(["--init-models", "--models-file", str(preset)])
+        self.assertEqual(rc, 1)
+        self.assertIn("AUTHOR_MODEL is required", err.getvalue())
+        self.assertFalse(preset.exists())
+
+    def test_install_and_init_models_together(self):
+        preset = Path(self._tmp.name) / "models.md"
+        answers = iter(["model-a", "model-b", "", "", "", "Reframe"])
+        with mock.patch("builtins.input", side_effect=answers):
+            rc, out, err = cli("--target", str(self.target), "--skills", "team", "--init-models", "--models-file", str(preset))
+        self.assertEqual(rc, 0, err)
+        self.assertTrue((self.target / "team" / "SKILL.md").is_file())
+        self.assertIn("modes: Reframe", preset.read_text(encoding="utf-8"))
+        self.assertIn("Saved", out)
+
+    def test_shows_existing_preset_and_keeps_on_cancel(self):
+        preset = Path(self._tmp.name) / "models.md"
+        original = "user-chosen-models: author=old-a, judge=none, review=old-b, overflow=none, never-judge=none, modes: default\n"
+        preset.write_text(original, encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("builtins.input", side_effect=EOFError), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = I.main(["--init-models", "--models-file", str(preset)])
+        self.assertEqual(rc, 1)
+        self.assertIn("Current preset:", out.getvalue())
+        self.assertEqual(preset.read_text(encoding="utf-8"), original)
+
+
 if __name__ == "__main__":
     unittest.main()

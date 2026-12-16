@@ -28,9 +28,9 @@ The FIRST action when you decide a task needs this skill is to ask the user (you
 1. Model roles (open-ended): `AUTHOR_MODEL` (+effort), `REVIEW_MODEL`, `OVERFLOW_MODEL` and `never-judge` if any, plus `JUDGE_MODEL` when this serves a goal loop.
 2. Modes to force ON from turn 1 (multi-select): Reframe / Ambitious gated goal / Overnight contract / Entropy swarm. Nothing selected means each mode still applies on its own trigger. Selecting the swarm counts as the ask for it. Other modes are trigger-only or user-invoked (`references/optional-modes.md`).
 
-**Gate Skip Rule.** Do NOT run the gate when `user-chosen-models:` is already in GOAL.md (from `goal-driver`) or was already answered this session. Inherit those exact choices and say so in one line. If a role this skill needs is missing (for example no `REVIEW_MODEL`), ask only for that role.
+**Gate Skip Rule.** Do NOT run the gate when `user-chosen-models:` is already in GOAL.md (from `goal-driver`), was already answered this session, or is saved in `~/.agent-skills/models.md` (created via `install.py --init-models` or by hand). Inherit those exact choices (in that precedence order) and say so in one line (noting they can say "change models" to override). If a role this skill needs is missing (for example no `REVIEW_MODEL`), ask only for that role.
 
-**Never invent a model.** "You pick" is not an answer: ask again once, then say you need a choice. The user may reply "same as last GOAL.md" or name a preset file; read that line, show it back in one line, and proceed. Never create or edit a preset file unasked.
+**Never invent a model.** "You pick" is not an answer: ask again once, then say you need a choice. The user may reply "same as last GOAL.md" or name a preset file; read that line, show it back in one line, and proceed. Never create or edit `~/.agent-skills/models.md` or any preset file unasked.
 
 Record the answer as `user-chosen-models: author=..., review=..., overflow=..., never-judge=..., modes: ...` in task tracking and GOAL.md's first line. It overrides every default here.
 
