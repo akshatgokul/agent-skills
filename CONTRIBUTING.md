@@ -14,7 +14,7 @@ Thank you for contributing. This project values small, dependable local tools an
 
 1. Run Python compilation checks:
    ```bash
-   python -m py_compile install.py team/scripts/*.py evals/behavioral/run_fixtures.py
+   python -m compileall -q install.py team/scripts evals/behavioral
    ```
 2. Run the full offline test suite from the repository root:
    ```bash

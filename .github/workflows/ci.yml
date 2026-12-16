@@ -28,7 +28,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Compile check Python scripts
-        run: python -m py_compile install.py team/scripts/*.py evals/behavioral/run_fixtures.py
+        run: python -m compileall -q install.py team/scripts evals/behavioral
 
       - name: Run offline unittest suite
         run: python -W ignore -m unittest discover -s team/scripts -p "test_*.py" -v

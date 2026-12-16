@@ -130,9 +130,10 @@ class SymlinkDenied(Base):
     def test_partial_install_failure_rolls_back_earlier_skills(self):
         calls = {"n": 0}
         real_copy = I.shutil.copytree
+        resolved_target = self.target.resolve()
 
         def fail_second(src, dst, *args, **kw):
-            if Path(dst).parent == self.target:
+            if Path(dst).parent.resolve() == resolved_target:
                 calls["n"] += 1
                 if calls["n"] == 2:
                     raise OSError("disk full")

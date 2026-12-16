@@ -127,13 +127,12 @@ class Quota(unittest.TestCase):
     def test_quota_cmd_source_uses_last_stdout_line(self):
         payload = json.dumps(data(grok=[win("5h", 10)]))
         prog = f"import sys; print('noise'); print({payload!r})"
-        cmd = f'"{sys.executable}" -c "{prog}"' if os.name != "nt" else None
-        if cmd is None:  # shlex non-posix keeps quotes on Windows: use a script file instead
-            d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
-            script = os.path.join(d.name, "q.py")
-            with open(script, "w", encoding="utf-8") as fh:
-                fh.write(prog + "\n")
-            cmd = f'"{sys.executable}" "{script}"'
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        script = os.path.join(d.name, "q.py")
+        with open(script, "w", encoding="utf-8") as fh:
+            fh.write(prog + "\n")
+        cmd = f'"{sys.executable}" "{script}"'
         rc, text = self._main("--json", env={"TEAM_QUOTA_CMD": cmd})
         self.assertEqual((rc, json.loads(text)["tools"]["grok"]["status"]), (0, "OK"))
 
