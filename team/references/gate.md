@@ -4,7 +4,7 @@ Single source of truth for model selection across `goal-driver` and `team`. Supp
 
 ## Solo fast path (`goal-driver` without delegation)
 
-When `goal-driver` runs single-agent (no `team` delegation and no external judge loop yet) and no saved model preference exists, do **not** block turn 1 asking for multi-model roles. Use the current session's model (`author=current`) and trigger the gate below only if/when `team` delegation or a separate judge loop is needed.
+When `goal-driver` runs single-agent (no `team` delegation and no external judge loop yet), do **not** block turn 1 asking for multi-model roles. Continue on the current session's model (`author=current`); saved models (`~/.agent-skills/models.md`) and the gate below apply only if/when `team` delegation or a separate judge loop is needed.
 
 ## Resolution order
 

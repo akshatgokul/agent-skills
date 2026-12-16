@@ -62,8 +62,8 @@ Every mode keeps all verification, stuck-detection, and safety rules in force. M
 
 **Steps:**
 1. Add to `GOAL.md` (`## Contract`) and the scheduled job prompt:
-   *"Continue autonomously until the acceptance criteria pass: `<exact verify command and expected result>`. Maintain an append-only `DECISIONS.tsv` file (columns: timestamp, decision, reason) for non-obvious choices. Do not stop for reversible decisions; if truly blocked, record the exact human action under `## Operator-needed` and move to the next independent item. Respect all safety defaults. Keep a `## Wake report` (<= 10 lines: passed, failed, blocked, one human decision needed) at the top of `GOAL.md`."*
-2. Configure ONE scheduled job per `goal-driver` ("Beyond the session"), carrying the gate's resolved model choices and the `DECISIONS.tsv` path.
+   *"Continue autonomously until the acceptance criteria pass: `<exact verify command and expected result>`. Maintain an append-only `DECISIONS.tsv` file (columns: timestamp, decision, reason) for non-obvious choices. Do not stop for reversible decisions; if truly blocked, record the exact human action under `## Operator-needed` and move to the next independent item. Respect all safety defaults. Keep a `## Wake report` (<= 10 lines: passed, failed, blocked, one human decision needed) right below line 1 (`user-chosen-models:`) and `# Goal:`."*
+2. Configure ONE scheduled job per `../goal-driver/SKILL.md` section 5 (and `../goal-driver/references/adapters/hermes.md` if using Hermes cron), carrying the gate's resolved model choices and the `DECISIONS.tsv` path.
 3. Update `## Wake report` at every checkpoint so status is accurate even if a run stops unexpectedly.
 
 **Done-check:** Contract, wake report, and `DECISIONS.tsv` path are in `GOAL.md`; scheduled job names the verify command; all production/credential/irreversible actions remain in `## Operator-needed`.

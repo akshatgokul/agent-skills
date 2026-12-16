@@ -1,4 +1,4 @@
-import ast, math, os, random, sys, time, unittest, operator
+import ast, math, os, random, sys, time, unittest
 
 sys.path.insert(0, os.environ["EXPR_DIR"])
 from expr import evaluate, ExprError  # noqa
@@ -88,7 +88,7 @@ class Explicit(unittest.TestCase):
         self.eq("1.5e-2", 0.015)
         self.eq("1.e1", 10.0)
         self.eq("007", 7)
-        self.eq("2 ** 0.5 * 2 ** 0.5 > 0 or 1" if False else "2**10", 1024)
+        self.eq("2**10", 1024)
         self.eq("10**50", 10 ** 50)
         self.eq("min(3, 1, 2)", 1)
         self.eq("max(1.5, 2)", 2)
@@ -162,11 +162,10 @@ class Explicit(unittest.TestCase):
                 pass
             s = "(" * n + "1"
             self.err(s)
-            s = "2" + "**2" * 0 + "".join(["**(" ] * 0)
 
     def test_no_forbidden(self):
         import re
-        with open(os.path.join(os.environ["EXPR_DIR"], "expr.py")) as fh:
+        with open(os.path.join(os.environ["EXPR_DIR"], "expr.py"), encoding="utf-8") as fh:
             src = fh.read()
         code = re.sub(r"#.*|'''[\s\S]*?'''|\"\"\"[\s\S]*?\"\"\"", "", src)
         for pat in [r"(?<![.\w])eval\s*\(", r"(?<![.\w])exec\s*\(", r"(?<![.\w])compile\s*\(", r"\bimport\s+ast\b", r"from\s+ast\b", r"__import__"]:

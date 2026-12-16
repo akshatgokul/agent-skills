@@ -1,6 +1,6 @@
 __pycache__/
 *.py[cod]
-# written into team/ by preflight.py --passed; keeps a symlinked clone's tree clean
+# legacy local smoke record path (current preflight writes ~/.agent-skills/smoke.json)
 .smoke.json
 .team/
 .venv/

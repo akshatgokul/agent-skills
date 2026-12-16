@@ -14,15 +14,15 @@ Thank you for contributing. This project values small, dependable local tools an
 
 1. Run Python compilation checks:
    ```bash
-   python -m compileall -q install.py team/scripts evals/behavioral
+   python -m compileall -q install.py team/scripts tests evals/behavioral
    ```
 2. Run the full offline test suite from the repository root:
    ```bash
-   python -W ignore -m unittest discover -s team/scripts -p "test_*.py" -v
+   python -m unittest discover -s tests -p "test_*.py" -v
    ```
 3. Run the behavioral eval fixture self-check if you touched `evals/`:
    ```bash
    python evals/behavioral/run_fixtures.py --self-check
    ```
-4. If you moved or renamed any file, mode, or heading, confirm zero stale references remain with `git grep` (also checked by `team/scripts/test_docs.py`).
+4. If you moved or renamed any file, mode, or heading, confirm zero stale references remain with `git grep` (also checked by `tests/test_docs.py`).
 5. Add regression tests for any bug fix—especially in `track.py`, `install.py`, or `approver.py`—and never weaken existing tests.

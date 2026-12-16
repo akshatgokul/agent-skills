@@ -125,7 +125,7 @@ See [SECURITY.md](SECURITY.md) and the [`approver.py` security note](DETAILS.md#
 Run the offline `unittest` suite from the repository root (no network, API keys, or external CLIs required):
 
 ```bash
-python -W ignore -m unittest discover -s team/scripts -p "test_*.py" -v
+python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
 - **Skill trigger checks:** [evals/triggers.md](evals/triggers.md) (20 manual routing prompts).

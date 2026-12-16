@@ -11,13 +11,21 @@ hermes terminal whose screen contains the token is us.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
 
 
 def hc(*args):
-    r = subprocess.run(["hc", *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    exe = shutil.which("hc") or shutil.which("hc.exe")
+    if not exe:
+        sys.exit("hc was not found on PATH; is Herdr installed?")
+    try:
+        r = subprocess.run([exe, *args], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        sys.exit(f"hc {args[0]} failed: {exc}")
     return r.returncode, r.stdout
 
 
@@ -25,19 +33,29 @@ def find(token):
     rc, out = hc("ls", "--json")
     if rc != 0:
         sys.exit("hc ls failed: is herdr-core running? Try: hc server status")
-    hermes = [t["address"] for t in json.loads(out).get("terminals", []) if t.get("agent") == "hermes"]
+    try:
+        parsed = json.loads(out)
+    except ValueError:
+        sys.exit("hc ls --json returned invalid JSON")
+    if not isinstance(parsed, dict):
+        sys.exit("hc ls --json returned unexpected payload")
+    hermes = [t["address"] for t in parsed.get("terminals", []) if isinstance(t, dict) and t.get("agent") == "hermes"]
     # Drop whitespace so a token wrapped across two lines still matches.
     return [a for a in hermes if token in "".join(hc("read", a)[1].split())]
 
 
 def cache_path():
-    return os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "hermes", "cache", "self-terminals.json")
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "hermes", "cache", "self-terminals.json")
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "hermes", "self-terminals.json")
 
 
 def remember(addr, path=None):
-    """Cache this session's terminal address so later calls can reuse it without a token (keyed by HERMES_SESSION_ID).
+    """Write this session's terminal address to Hermes's session cache (keyed by HERMES_SESSION_ID).
 
-    The file is replaced atomically (temp file + os.replace), so a concurrent reader never sees a half-written file.
+    The file is replaced atomically (temp file + os.replace) so external readers never see a half-written file.
     """
     sid = os.environ.get("HERMES_SESSION_ID")
     if not sid:
@@ -63,6 +81,9 @@ def remember(addr, path=None):
 
 
 def main(argv):
+    if argv in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
     if len(argv) != 1 or len(argv[0]) < 8 or argv[0].split() != [argv[0]]:
         print(__doc__, file=sys.stderr)
         return 2

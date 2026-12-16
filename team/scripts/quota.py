@@ -26,8 +26,10 @@ The limiting window (worst status, then highest pct) is the one named in each li
 Pace: if used% runs ahead of the elapsed share of the 5h window, the notes say so (burning fast).
 """
 import json
+import math
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -44,14 +46,25 @@ def label(n):
 STALE_FILE_MINUTES = 60
 
 
+def _split_cmd(cmd):
+    if os.name == "nt":
+        return [
+            a[1:-1] if len(a) > 1 and a[0] == a[-1] and a[0] in "\"'" else a
+            for a in shlex.split(cmd, posix=False)
+        ]
+    return shlex.split(cmd, posix=True)
+
+
 def read_live():
     """-> (data dict, source). source is "unconfigured" when neither TEAM_QUOTA_CMD nor TEAM_QUOTA_FILE is set."""
     cmd, path = os.environ.get("TEAM_QUOTA_CMD"), os.environ.get("TEAM_QUOTA_FILE")
     if cmd:
         try:
-            argv = [a[1:-1] if len(a) > 1 and a[0] == a[-1] and a[0] in "\"'" else a
-                    for a in shlex.split(cmd, posix=(os.name != "nt"))]
-            r = subprocess.run(argv, capture_output=True, text=True, timeout=45,
+            argv = _split_cmd(cmd)
+            if not argv:
+                return {}, "TEAM_QUOTA_CMD failed"
+            exe = shutil.which(argv[0]) or argv[0]
+            r = subprocess.run([exe, *argv[1:]], capture_output=True, text=True, timeout=45,
                                stdin=subprocess.DEVNULL)
             if r.returncode == 0 and r.stdout.strip():
                 d = json.loads(r.stdout.strip().splitlines()[-1])
@@ -73,16 +86,22 @@ def read_live():
     return {}, "unconfigured"
 
 
-def _num(val, default=0):
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
+def _num(val, default=None):
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
         return default
     return val
 
 
 def status(win):
-    """-> (label, pct, mins_to_reset) for one window dict."""
-    pct = _num(win.get("pct"), 0)
-    if win.get("limited") or pct >= 100:
+    """-> (label, pct, mins_to_reset) for one window dict. Malformed/missing pct fails closed to UNKNOWN."""
+    resets = _num(win.get("resetsAt"), None)
+    mins = max(0, (resets - time.time() * 1000) / 60000) if resets else None
+    pct = _num(win.get("pct"), None)
+    if win.get("limited") is True:
+        return "OUT", 100 if pct is None else pct, mins
+    if pct is None:
+        return "UNKNOWN", None, mins
+    if pct >= 100:
         s = "OUT"
     elif pct >= 90:
         s = "AVOID"
@@ -90,12 +109,10 @@ def status(win):
         s = "TIGHT"
     else:
         s = "OK"
-    resets = _num(win.get("resetsAt"), None)
-    mins = max(0, (resets - time.time() * 1000) / 60000) if resets else None
     return s, pct, mins
 
 
-RANK = {"OK": 0, "TIGHT": 1, "AVOID": 2, "OUT": 3}
+RANK = {"UNKNOWN": -1, "OK": 0, "TIGHT": 1, "AVOID": 2, "OUT": 3}
 
 
 def summarize(data):
@@ -113,14 +130,17 @@ def summarize(data):
             continue
         wins = {str(w["id"]): w for w in raw_wins if isinstance(w, dict) and w.get("id") is not None}
         sts = {k: status(w) for k, w in wins.items()}
-        worst = max((v[0] for v in sts.values()), key=lambda x: RANK[x], default="UNKNOWN")
+        known = [v[0] for v in sts.values() if v[0] != "UNKNOWN"]
+        worst = max(known, key=lambda x: RANK[x], default="UNKNOWN")
         pace = None
         w5 = wins.get("5h")
-        if w5 and _num(w5.get("resetsAt"), None) and _num(w5.get("pct"), 0) > 0:
-            elapsed = 1 - max(0, (_num(w5["resetsAt"]) - time.time() * 1000)) / (5 * 3600 * 1000)
-            pct5 = _num(w5["pct"])
-            if elapsed > 0.05 and pct5 > elapsed * 100 + 15:
-                pace = f"burning fast ({pct5}% used at {elapsed * 100:.0f}% of the window)"
+        if w5:
+            r5 = _num(w5.get("resetsAt"), None)
+            pct5 = _num(w5.get("pct"), None)
+            if r5 and pct5 is not None and pct5 > 0:
+                elapsed = 1 - max(0, (r5 - time.time() * 1000)) / (5 * 3600 * 1000)
+                if elapsed > 0.05 and pct5 > elapsed * 100 + 15:
+                    pace = f"burning fast ({pct5}% used at {elapsed * 100:.0f}% of the window)"
         res[n] = {"status": worst, "windows": {k: {"status": v[0], "pct": v[1], "reset_min": None if v[2] is None else round(v[2])}
                                                for k, v in sts.items()}, "pace": pace, "note": d.get("error") or d.get("note")}
     return res
@@ -131,14 +151,14 @@ def _limiting(res, n):
 
     Worst status first, then highest pct, then (when blocked) the longest reset, else prefer 5h.
     """
-    wins = res[n].get("windows", {})
+    wins = {k: w for k, w in res[n].get("windows", {}).items() if w.get("status") != "UNKNOWN"}
     if not wins:
         return None, {}
     def key(item):
         k, w = item
         r = w.get("status", "OK")
         blocked = RANK[r] >= RANK["AVOID"]
-        return (RANK[r], w.get("pct", 0), (w.get("reset_min") or 0) if blocked else 0, k == "5h", w.get("reset_min") or 0)
+        return (RANK[r], w.get("pct") or 0, (w.get("reset_min") or 0) if blocked else 0, k == "5h", w.get("reset_min") or 0)
     k, w = max(wins.items(), key=key)
     return k, w
 
@@ -199,13 +219,20 @@ def advice(res):
 
 
 def main():
+    argv = sys.argv[1:]
+    if any(a in ("-h", "--help") for a in argv):
+        print(__doc__)
+        return 0
+    if any(a != "--json" for a in argv):
+        print(__doc__, file=sys.stderr)
+        return 2
     data, src = read_live()
-    as_json = "--json" in sys.argv
+    as_json = "--json" in argv
     if src == "unconfigured":
         if as_json:
             print(json.dumps({"source": "unconfigured", "tools": {}, "advice": []}, indent=1))
         else:
-            print("quota: not configured (set TEAM_QUOTA_CMD to enable live quota checks)")
+            print("quota: not configured (set TEAM_QUOTA_CMD or TEAM_QUOTA_FILE to enable live quota checks)")
         return 0
     res = summarize(data)
     adv = advice(res)
@@ -220,7 +247,8 @@ def main():
         if r["status"] == "UNKNOWN":
             print(f"  {label(n):14} UNKNOWN (no reading)")
             continue
-        ws = "  ".join(f"{k} {v['pct']}%" + (f" resets {v['reset_min']}m" if v["reset_min"] is not None else "")
+        ws = "  ".join(f"{k} {'?' if v['pct'] is None else str(v['pct']) + '%'}"
+                       + (f" resets {v['reset_min']}m" if v["reset_min"] is not None else "")
                        for k, v in r["windows"].items())
         print(f"  {label(n):14} {r['status']:6} {ws}" + (f"  [{r['pace']}]" if r["pace"] else ""))
     for l in adv:

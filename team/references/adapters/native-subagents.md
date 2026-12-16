@@ -39,7 +39,7 @@ The key requirement is the same everywhere: the subagent's cwd is the track's wo
 | Claude Code | Subagent/Task tool is bound to the current project; for a separate worktree cwd, launch a second CLI instead: `claude "Read .team/brief.md and do it." --model MODEL` from the worktree (headless print mode for one turn), run as a background shell task. |
 | Antigravity (`agy`) | `agy -p "Read .team/brief.md and do it." --model MODEL --mode accept-edits` from the worktree (one-turn); interactive `agy -i ...` when you need follow-up rounds. Valid ids: `agy models`. |
 | Codex | `codex exec "Read .team/brief.md and do it." --model MODEL --full-auto` from the worktree, in a background task. |
-| OpenCode | `opencode --prompt "Read .team/brief.md and do it."` from the worktree; permission flags per `preflight.py`. |
+| OpenCode | `opencode --model MODEL --prompt "Read .team/brief.md and do it."` from the worktree; flags per `preflight.py`. |
 | Pi / OpenClaw / others | Start the agent's CLI with its cwd set to the worktree and the one-line task; if it has a native subagent feature that accepts a working directory, use that. |
 
 If your harness cannot set a subagent's working directory, use the CLI route above from a background shell task, or the `tmux` adapter (`tmux.md`).

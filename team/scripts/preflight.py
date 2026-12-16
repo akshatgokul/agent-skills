@@ -9,16 +9,17 @@ Works on Windows, macOS and Linux. Required: git, Python 3.10+, and at least one
 
 It never chooses a model: launch lines carry MODEL / EFFORT placeholders that the user's gate answer fills in.
 It only runs --version, --help and status commands, so it costs no quota. A smoke test is asked for on first
-use and whenever the detected setup changes; the record is kept in .smoke.json in the skill folder.
+use and whenever the detected setup changes; the record is kept in ~/.agent-skills/smoke.json.
 """
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-RECORD = Path(__file__).resolve().parent.parent / ".smoke.json"
+RECORD = Path.home() / ".agent-skills" / "smoke.json"
 TASK = '"Read .team/brief.md and do it."'
 CLIS = ("claude", "agy", "codex", "opencode", "grok")
 
@@ -76,8 +77,9 @@ def check_claude(notes):
     else:
         line += ' --permission-mode acceptEdits --allowedTools "Bash(TEST COMMAND)"'
         notes.append("claude --help doesn't list auto mode, so this uses acceptEdits: expect more prompts, or update Claude Code")
-    if re.search(r"--disallowed-?tools", text, re.I):
-        line += ' --disallowedTools "Bash(git push *)"' + (' "PowerShell(git push *)"' if sys.platform == "win32" else "")
+    dm = re.search(r"(--disallowed-?tools)", text, re.I)
+    if dm:
+        line += f' {dm.group(1)} "Bash(git push *)"' + (' "PowerShell(git push *)"' if sys.platform == "win32" else "")
     else:
         notes.append("claude --help doesn't list --disallowedTools, so only the brief forbids pushing")
     return v, line
@@ -93,8 +95,10 @@ def check_codex(notes):
     if not sub:
         notes.append("codex --help doesn't list `exec`, so the line starts an interactive session")
     flags = sub or text
-    if entry(flags, "--model") or entry(flags, "-m"):
+    if entry(flags, "--model"):
         line += " --model MODEL"
+    elif entry(flags, "-m"):
+        line += " -m MODEL"
     else:
         notes.append("codex --help doesn't list --model; confirm which model it will use before launch")
     if entry(flags, "--full-auto"):
@@ -111,6 +115,12 @@ def check_opencode(notes):
     if not v:
         return None, None
     text, line = help_for("opencode"), "opencode"
+    if entry(text, "--model"):
+        line += " --model MODEL"
+    elif entry(text, "-m"):
+        line += " -m MODEL"
+    else:
+        notes.append("opencode --help doesn't list --model/-m; confirm which model it will use before launch")
     if entry(text, "--auto"):
         line += " --auto"
     else:
@@ -128,8 +138,10 @@ def check_grok(notes):
     if not v:
         return None, None
     text, line = help_for("grok"), f"grok {TASK}"
-    if entry(text, "-m") or entry(text, "--model"):
+    if entry(text, "-m"):
         line += " -m MODEL"
+    elif entry(text, "--model"):
+        line += " --model MODEL"
     else:
         notes.append("grok --help doesn't list -m/--model; confirm which model it will use before launch")
     if re.search(r"\bauto\b", entry(text, "--permission-mode")):
@@ -143,12 +155,24 @@ def check_grok(notes):
     return v, line
 
 
+_AGY_SKIP_FIRST = frozenset({"model", "models", "model-id", "name", "id", "available", "warning:", "error:", "usage:"})
+
+
 def agy_models():
     """Valid agy model ids, or None if `agy models` fails (no quota used)."""
     r = run("agy", "models")
     if not r or r[0] != 0:
         return None
-    return [ln.split()[0] for ln in r[1].splitlines() if re.match(r"^[a-z0-9][\w.-]*\s", ln)]
+    ids = []
+    for ln in r[1].splitlines():
+        m = re.match(r"^([A-Za-z0-9][\w./-]*)(?:\s|$)", ln)
+        if not m:
+            continue
+        tok = m.group(1)
+        if tok.lower() in _AGY_SKIP_FIRST or tok.endswith(":"):
+            continue
+        ids.append(tok)
+    return ids
 
 
 def check_agy(notes):
@@ -162,8 +186,10 @@ def check_agy(notes):
         line += f" -i {TASK}"
         notes.append("agy on Windows: -i keeps the session multi-turn. Check the CLI's allow list so ordinary reads, writes "
                      "and test commands do not prompt, and never approve push, delete, curl or installs by reflex.")
-    elif entry(text, "-p") or entry(text, "--prompt"):
+    elif entry(text, "-p"):
         line += f" -p {TASK}"
+    elif entry(text, "--prompt"):
+        line += f" --prompt {TASK}"
     else:
         notes.append("agy --help doesn't list -p/--prompt: start it, then paste the task as its first message")
     if entry(text, "--model"):
@@ -208,6 +234,9 @@ def runners(native, notes):
 
 
 def main(argv):
+    if any(a in ("-h", "--help") for a in argv):
+        print(__doc__)
+        return 0
     if any(a not in ("--passed", "--native") for a in argv):
         print(__doc__, file=sys.stderr)
         return 2
@@ -224,6 +253,9 @@ def main(argv):
         v, line = CHECKS[name](notes)
         if v:
             found[name] = (v, line)
+            if name in TIMED_OUT:
+                unverified.append(name)
+                notes.append(f"{name} timed out during --help/subcommand check (flags may be incomplete)")
         elif name in TIMED_OUT:
             unverified.append(name)
             notes.append(f"{name} timed out during --version/--help (unverified; check CLI health)")
@@ -253,7 +285,13 @@ def main(argv):
 
     setup = {"git": git, "runners": sorted(rn), **{n: found[n][1] if n in found else None for n in CLIS}}
     if passed:
-        RECORD.write_text(json.dumps(setup, indent=2), encoding="utf-8")
+        RECORD.parent.mkdir(parents=True, exist_ok=True)
+        tmp = RECORD.with_name(f"{RECORD.name}.{os.getpid()}.tmp")
+        try:
+            tmp.write_text(json.dumps(setup, indent=2), encoding="utf-8")
+            os.replace(tmp, RECORD)
+        finally:
+            tmp.unlink(missing_ok=True)
         print("smoke test recorded")
         return 0
     for name, (_, line) in found.items():

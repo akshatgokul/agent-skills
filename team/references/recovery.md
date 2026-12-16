@@ -42,7 +42,7 @@ Never use `--force` to get past a refusal you haven't read: it deletes the work 
 - A regression test that rebuilds the previous version from `git archive HEAD` tests the right baseline only if that version was committed; otherwise build it from a snapshot taken before the change and say which baseline you used.
 - Match-the-reference work: take the target design from the reference's source or capture, not a plan's summary of it. A sibling's own screenshot saying "looks right" is not evidence.
 - **Combined acceptance after parallel tracks:** Passing `track.py verify` in isolation does not prove two applied tracks work together. After applying the last track, run the full acceptance command on the merged main folder and grep for duplicate symbol definitions.
-- If a track was built on a snapshot commit that main moved past, `apply` is unusable: copy by hand only after checking every target file in main still equals the track's base version (`git show <base>:<file>`), run the acceptance check on the merged tree, and record the base you checked against.
+- If main moved past the track's base on unrelated lines/files, `apply` still works cleanly; if main edited overlapping lines and `apply` reports a conflict, merge `.team/<name>.patch` by hand (or copy by hand only after checking every target file in main against `git show <base>:<file>`), run the acceptance check on the merged tree, and record the base you checked against.
 
 ## Smoke test
 
@@ -54,4 +54,4 @@ Needed before first use, after a runner update, and whenever preflight's launch 
 4. Launch each with preflight's line for its CLI, the user's chosen model id and the lowest effort, through your runner, and wait for each `result.md`. A CLI may ask whether to trust the new folder, and the default can be "No, exit": read the screen, pick Yes. Approve it, since you just made it.
 5. For each one, `TRACK check` must list exactly two files, and `TRACK diff` must show one changed line in `a.txt`. If it shows the whole file, the line endings are being rewritten: stop and tell the user. Also run `TRACK verify smoke-author -- git status` (or any simple check) so step 6 tests the verification gate.
 6. `TRACK apply smoke-author` must succeed (it needs the verify from step 5). Then stop every smoke agent, `TRACK drop` every smoke track (`--force` for the ones you didn't apply), and delete the scratch repo.
-7. If everything passed, run `preflight.py --passed`. If not, tell the user which step failed and don't use the team for real work yet.
+7. If everything passed, run `preflight.py --passed` (pass `--native` as well if you ran preflight with `--native`). If not, tell the user which step failed and don't use the team for real work yet.

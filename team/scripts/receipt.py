@@ -11,6 +11,7 @@ produced which change, and to spot a silent fallback (the model you asked for mu
 Exit 1 if hc has no such terminal or returns unreadable output; exit 2 on bad usage, or when neither --tool nor hc is available.
 """
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -18,12 +19,13 @@ import sys
 import time
 from pathlib import Path
 
-SECRET_FLAG = re.compile(r"^--?(?:api[-_]?key|token|auth[-_]?token|secret|password|passwd|bearer)$", re.I)
-SECRET_KV = re.compile(r"^((?:--?)?(?:[a-z0-9_-]*(?:api[-_]?key|token|secret|password|passwd))=)(.+)$", re.I)
+SECRET_FLAG = re.compile(r"^--?(?:[a-z0-9_-]*(?:api[-_]?key|token|secret|password|passwd|bearer))$", re.I)
+SECRET_KV = re.compile(r"^((?:--?)?(?:[a-z0-9_-]*(?:api[-_]?key|token|secret|password|passwd|bearer))=)(.+)$", re.I)
+SECRET_HEADER = re.compile(r"^((?:authorization|x-api-key|api-key|x-auth-token)\s*:\s*)(.+)$", re.I)
 
 
 def sanitize_argv(argvs):
-    """Redact likely secret flag values before persisting argv to receipts.jsonl."""
+    """Redact likely secret flag values and auth headers before persisting argv to receipts.jsonl."""
     out = []
     redact_next = False
     for a in argvs:
@@ -40,6 +42,10 @@ def sanitize_argv(argvs):
         if m:
             out.append(m.group(1) + "[REDACTED]")
             continue
+        hm = SECRET_HEADER.match(s)
+        if hm:
+            out.append(hm.group(1) + "[REDACTED]")
+            continue
         out.append(s)
     return out
 
@@ -55,6 +61,17 @@ def flag(argvs, *names):
     return None
 
 
+def _is_interactive(argvs):
+    if not argvs:
+        return False
+    if "-i" in argvs:
+        return True
+    exe = Path(argvs[0]).stem.lower()
+    if exe == "claude":
+        return not any(a in ("-p", "--print") for a in argvs[1:])
+    return False
+
+
 def build_record(d, argvs, note=""):
     end = d.get("finished_ms") or d.get("status_ms")
     return {
@@ -63,13 +80,13 @@ def build_record(d, argvs, note=""):
         "model": flag(argvs, "--model", "-m"),
         "effort": flag(argvs, "--effort"),
         "mode": flag(argvs, "--mode", "--permission-mode"),
-        "interactive": ("-i" in argvs) or bool(argvs and argvs[0] == "claude"),
+        "interactive": _is_interactive(argvs),
         "seconds": round((end - d["created_ms"]) / 1000) if end and d.get("created_ms") else None,
         "state": d.get("state"),
         "reason": d.get("reason"),
         "note": note,
         "argv": sanitize_argv(argvs),
-        "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
 
 
@@ -96,15 +113,37 @@ def parse(argv):
 
 def manual_record(name, o):
     secs = o.get("seconds")
-    try:
-        secs = None if secs is None else round(float(secs))
-    except ValueError:
-        return None
+    if secs is not None:
+        try:
+            f = float(secs)
+            if not math.isfinite(f):
+                return None
+            secs = round(f)
+        except (ValueError, OverflowError):
+            return None
     return {
         "name": name, "tool": o.get("tool"), "model": o.get("model"), "effort": o.get("effort"),
         "mode": o.get("mode"), "interactive": None, "seconds": secs, "state": o.get("state"), "reason": None,
-        "note": o.get("note", ""), "argv": [], "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "note": o.get("note", ""), "argv": [], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
+
+
+def resolve_output_dir():
+    """Return the .team directory at the git repo root (or cwd if outside git); refuse inside a track worktree."""
+    git_exe = shutil.which("git")
+    if git_exe:
+        try:
+            r = subprocess.run([git_exe, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=10)
+            if r.returncode == 0 and r.stdout.strip():
+                root = Path(r.stdout.strip()).resolve()
+                if root.is_dir():
+                    if root.parent.name == ".team":
+                        return None, f"this is a track's own worktree; run receipt.py from {root.parent.parent}"
+                    return root / ".team", ""
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return Path(".team"), ""
 
 
 def hc_record(name, note):
@@ -127,12 +166,19 @@ def hc_record(name, note):
 
 
 def main(argv):
+    if argv in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
     parsed = parse(argv)
     if not parsed:
         print(__doc__, file=sys.stderr)
         return 2
     name, opts, from_hc = parsed
-    if from_hc or ("tool" not in opts and (shutil.which("hc") or shutil.which("hc.exe"))):
+    manual_keys = set(opts) - {"note"}
+    if from_hc and manual_keys:
+        print("cannot combine --from-hc with manual flags (" + ", ".join(f"--{k}" for k in sorted(manual_keys)) + ")", file=sys.stderr)
+        return 2
+    if from_hc or (not manual_keys and (shutil.which("hc") or shutil.which("hc.exe"))):
         rec, rc, msg = hc_record(name, opts.get("note", ""))
         if rec is None:
             print(msg, file=sys.stderr)
@@ -140,12 +186,15 @@ def main(argv):
     elif "tool" in opts:
         rec = manual_record(name, opts)
         if rec is None:
-            print("--seconds must be a number", file=sys.stderr)
+            print("--seconds must be a finite number", file=sys.stderr)
             return 2
     else:
         print("pass --tool (and --model) to log a receipt, or use --from-hc with Herdr's hc installed", file=sys.stderr)
         return 2
-    out = Path(".team")
+    out, err = resolve_output_dir()
+    if out is None:
+        print(f"receipt.py: {err}", file=sys.stderr)
+        return 2
     out.mkdir(exist_ok=True)
     with open(out / "receipts.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(rec) + "\n")

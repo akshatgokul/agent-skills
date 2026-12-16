@@ -1,4 +1,4 @@
-"""Offline tests for the repo-root install.py. Run: python -m unittest test_install  (from team/scripts)"""
+"""Offline tests for the repo-root install.py. Run: python -m unittest tests/test_install.py"""
 import contextlib
 import io
 import os
@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 import install as I  # noqa: E402
 
@@ -146,6 +146,17 @@ class SymlinkDenied(Base):
         # First skill installed in the same failing run must have been rolled back
         self.assertEqual(list(self.target.iterdir()), [])
 
+    def test_force_preserves_existing_install_when_replacement_fails(self):
+        cli("--target", str(self.target), "--skills", "team")
+        sentinel = self.target / "team" / "sentinel.txt"
+        sentinel.write_text("keep-me", encoding="utf-8")
+        with mock.patch.object(I.os, "symlink", side_effect=OSError("privilege not held")):
+            rc, _, err = cli("--target", str(self.target), "--skills", "team", "--symlink", "--force")
+        self.assertEqual(rc, 1)
+        self.assertIn("could not create a symlink", err)
+        self.assertTrue(sentinel.is_file(), "existing install must remain intact when --force replacement fails")
+        self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep-me")
+
 
 class Uninstall(Base):
     def test_removes_installed_skills_only(self):
@@ -270,6 +281,27 @@ class InitModels(Base):
         self.assertEqual(rc, 1)
         self.assertIn("Current preset:", out.getvalue())
         self.assertEqual(preset.read_text(encoding="utf-8"), original)
+
+    def test_rejects_commas_and_newlines_in_model_fields(self):
+        with self.assertRaises(ValueError):
+            I.format_models_line("model-a, evil")
+        with self.assertRaises(ValueError):
+            I.format_models_line("model-a\n## injected")
+        preset = Path(self._tmp.name) / "models.md"
+        answers = iter(["model-a, bad", "", "", "", ""])
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("builtins.input", side_effect=answers), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = I.main(["--init-models", "--models-file", str(preset)])
+        self.assertEqual(rc, 1)
+        self.assertIn("commas or newlines", err.getvalue())
+        self.assertFalse(preset.exists())
+
+    def test_uninstall_cannot_combine_with_init_models(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            I.main(["--target", str(self.target), "--uninstall", "--init-models"])
+        self.assertEqual(cm.exception.code, 2)
+        self.assertIn("--uninstall cannot be combined with --init-models", err.getvalue())
 
 
 if __name__ == "__main__":

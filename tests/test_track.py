@@ -1,15 +1,26 @@
-"""End-to-end tests for track.py against real scratch git repos. Run: python test_track.py"""
+"""End-to-end tests for track.py against real scratch git repos. Run: python tests/test_track.py"""
 import json
-import shutil
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-TRACK = str(Path(__file__).with_name("track.py"))
+TRACK = str(Path(__file__).resolve().parents[1] / "team" / "scripts" / "track.py")
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+
+def _rmtree(path):
+    def retry(func, target, _):
+        os.chmod(target, stat.S_IWRITE)
+        func(target)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=retry)
+    else:
+        shutil.rmtree(path, onerror=retry)
 
 
 def run(*args, cwd, check=True, env=None):
@@ -54,10 +65,10 @@ class Base(unittest.TestCase):
         git("commit", "-qm", "init", cwd=self.root)
 
     def tearDown(self):
-        # remove worktrees properly so Windows can delete the temp dir
+        # remove worktrees properly so Windows can delete the temp dir without ResourceWarning
         git("worktree", "prune", cwd=self.root, check=False)
-        import shutil, stat
-        shutil.rmtree(self._tmp.name, onerror=lambda f, p, e: (os.chmod(p, stat.S_IWRITE), f(p)))
+        _rmtree(self._tmp.name)
+        self._tmp.cleanup()
 
     def wt(self, name):
         return self.root / ".team" / name
@@ -137,6 +148,11 @@ class Lifecycle(Base):
 
     def test_overlap_warning(self):
         self.new("p", "--own", "src")
+        _, out = self.new("q", "--own", "src/m.py")
+        self.assertIn("overlaps", out)
+
+    def test_overlap_warning_when_own_omitted(self):
+        self.new("p")  # unrestricted ownership
         _, out = self.new("q", "--own", "src/m.py")
         self.assertIn("overlaps", out)
 
@@ -231,9 +247,25 @@ class Gates(Base):
         track("verify", "g", "--", sys.executable, "-c", "pass", cwd=self.root)
         rc, _ = track("verify", "g", "--", sys.executable, "-c", "raise SystemExit(2)", cwd=self.root, check=False)
         self.assertEqual(rc, 2)
+        state = json.loads((self.root / ".team/g.json").read_text(encoding="utf-8"))
+        self.assertIsNone(state["verified_tree"])
+        self.assertIsNone(state["verified_cmd"])
+        self.assertIsNone(state["verified_at"])
         rc2, out2 = track("apply", "g", cwd=self.root, check=False)
         self.assertNotEqual(rc2, 0)
         self.assertIn("not passed verification", out2)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows .cmd wrapper resolution test")
+    def test_verify_resolves_windows_cmd_wrapper_on_path(self):
+        bin_dir = Path(self._tmp.name) / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        (bin_dir / "passcheck.cmd").write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
+        env = {**ENV, "PATH": str(bin_dir) + os.pathsep + ENV.get("PATH", "")}
+        self.new("cmdt")
+        write(self.wt("cmdt"), "a.txt", "ok\n")
+        track("verify", "cmdt", "--", "passcheck", cwd=self.root, env=env)
+        track("apply", "cmdt", cwd=self.root)
+        self.assertEqual(read(self.root, "a.txt"), b"ok\n")
 
     def test_outside_own_blocked_then_allowed(self):
         self.new("o", "--own", "src"); write(self.wt("o"), "a.txt", "oops\n")
@@ -301,12 +333,21 @@ class Drop(Base):
         self.assertFalse(self.wt("b").exists())
 
     def test_deleted_folder_track(self):
-        import shutil, stat
         self.new("b")
-        shutil.rmtree(self.wt("b"), onerror=lambda f, p, e: (os.chmod(p, stat.S_IWRITE), f(p)))
+        _rmtree(self.wt("b"))
         _, out = track("ls", cwd=self.root); self.assertIn("BROKEN", out)
         track("drop", "b", "--force", cwd=self.root)
         git("worktree", "prune", cwd=self.root)
+
+    def test_private_ref_pins_base_and_is_removed_on_drop(self):
+        write(self.root, "a.txt", "uncommitted\n")
+        self.new("pinned")
+        rc, _ = git("show-ref", "--verify", "refs/team/pinned", cwd=self.root, check=False)
+        self.assertEqual(rc, 0)
+        self.assertEqual(git("branch", "--list", cwd=self.root)[1].split(), ["*", "main"])
+        track("drop", "pinned", cwd=self.root)
+        rc, _ = git("show-ref", "--verify", "refs/team/pinned", cwd=self.root, check=False)
+        self.assertNotEqual(rc, 0)
 
     def test_crashed_state_missing(self):
         self.new("c")
@@ -411,16 +452,19 @@ class Content(Base):
         write(w, "run.sh", "#!/bin/sh\n"); git("add", "run.sh", cwd=w)
         git("update-index", "--chmod=+x", "run.sh", cwd=w)
         self.verify_apply("x")
-        self.assertTrue((self.root / "run.sh").exists())
+        target = self.root / "run.sh"
+        self.assertTrue(target.exists())
+        if os.name != "nt":
+            self.assertTrue(bool(target.stat().st_mode & stat.S_IXUSR), "executable bit was lost on apply")
 
 
 class Ignored(Base):
     def test_unanchored_ignore_hides_src_data(self):
-        """Documented pitfall: 'data/' in .gitignore hides src/data. Track must at least not crash; warn is a bonus."""
+        """Documented pitfall: 'data/' in .gitignore hides src/data. Track must not crash."""
         write(self.root, ".gitignore", "data/\n"); write(self.root, "src/data/k.py", "k=1\n")
         git("add", "-A", cwd=self.root); git("commit", "-qm", "ign", cwd=self.root)
         self.new("ig")
-        self.assertFalse((self.wt("ig") / "src/data/k.py").exists() and False)
+        self.assertFalse((self.wt("ig") / "src/data/k.py").exists())
 
     def test_copy_ignored_file(self):
         write(self.root, ".gitignore", ".env\n"); write(self.root, ".env", "K=1\n")

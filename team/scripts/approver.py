@@ -30,8 +30,8 @@ Design (fail closed; from a security review):
    up to the closing quote (a space cannot hide a sibling folder); every '..' run is refused. The check is textual:
    it does not resolve junctions, symlinks or 8.3 short names, so keep links out of throwaway worktrees.
  - debounce: after pressing enter it waits until the prompt is gone before approving another.
- - trust prompt: approved once, only if the folder shown equals the worktree exactly.
-Exit codes: 0 done/finished/timeout, 2 STOP needs review, 3 hc unreachable.
+ - trust prompt: approved once, only if the folder shown equals the worktree exactly and Yes is selected.
+Exit codes: 0 done/finished, 1 timeout, 2 STOP needs review, 3 hc unreachable.
 """
 import argparse
 import json
@@ -69,11 +69,13 @@ TRUNCATED = re.compile(r"lines? hidden|\u22ef|\u2026|\.\.\.\s*$")
 PROVIDER = re.compile(r"(?<![A-Za-z])[A-Za-z]{2,}:")
 ABS_WIN = re.compile(r"(?<![\w])[A-Za-z]:[\\/]")
 DRIVE_REL = re.compile(r"(?<![\w])[A-Za-z]:(?![\\/])")
-ROOTED = re.compile(r"(?:^|[\s\"'=])[\\/](?![\\/])[\w.-]")
+ROOTED = re.compile(r"(?:^|[\s\"'=])[\\/](?![\\/])(?:[\w.-]|$|[\s\"'])")
 UNC_IN_CODE = re.compile(r"[\"'](?:\\\\|//)")
 PY_DENY = re.compile(
     r"shutil|subprocess|socket|urllib|http|ftplib|smtplib|requests|ctypes|winreg|importlib|asyncio|"
-    r"\bos\b|\bnt\b|\bposix\b|__import__|getattr|setattr|\bexec\b|base64|pickle|marshal|"
+    r"\bos\b|\bnt\b|\bposix\b|__import__|getattr|setattr|\bexec\b|\beval\b|\bcompile\b|"
+    r"\bbuiltins\b|__builtins__|\bglobals\b|\blocals\b|\bvars\b|\bbreakpoint\b|\brunpy\b|\bpty\b|\bopen\b|"
+    r"base64|pickle|marshal|"
     r"pathlib|\bPath\b|environ|expanduser|startfile|\.system|\.popen|webbrowser|zipfile|tarfile|"
     r"tempfile|sqlite|\binput\(",
     re.I,
@@ -167,12 +169,34 @@ def validate(cmd, root, allow_exec=False):
     if TRUNCATED.search(c):
         return False, "truncated display (cannot validate what is not shown)"
     toks = TOKEN.findall(c)
-    verb = unquote(toks[0]).lower().replace(".exe", "") if toks else ""
+    if not toks:
+        return False, "empty"
+    raw_verb = toks[0]
+    verb = unquote(raw_verb).lower().removesuffix(".exe")
     is_py = verb in PYTHONS or bool(re.search(r"[\\/]scripts[\\/]python$", verb))
     if is_py and len(toks) >= 3 and unquote(toks[1]) == "-c":
         if not allow_exec:
             return False, "python -c executes code (pass --allow-exec to auto-approve)"
-        code = " ".join(toks[2:])
+        # Ensure the entire line is a single `python -c <arg>` with no trailing shell tokens or metacharacters.
+        if len(toks) != 3 or not re.fullmatch(r"(?:\"[^\"]*\"|'[^']*'|\S+)\s+\S+\s+(?:\"[^\"]*\"|'[^']*'|\S+)", c):
+            return False, "python -c must be a single command with one code argument"
+        bad_exe = FORBIDDEN_CHARS.search(raw_verb)
+        if bad_exe:
+            return False, f"forbidden character {clean(bad_exe.group(0))!r}"
+        pp_exe = path_problem(raw_verb, root)
+        if pp_exe:
+            return False, pp_exe
+        arg = toks[2]
+        quoted = len(arg) >= 2 and arg[0] == arg[-1] and arg[0] in "\"'"
+        if not quoted:
+            bad_arg = FORBIDDEN_CHARS.search(arg)
+            if bad_arg:
+                return False, f"forbidden character {clean(bad_arg.group(0))!r}"
+        elif arg[0] == '"' and ("$" in arg or "`" in arg):
+            return False, "PowerShell expansion character in double-quoted python -c"
+        code = unquote(arg)
+        if "\x00" in code or re.search(r"[\r\n\x00-\x08\x0b\x0c\x0e-\x1f\u2026\u22ef]", code):
+            return False, "control or truncation character in python -c"
         if PY_DENY.search(code):
             return False, "python -c uses a module/call on the deny list"
         pp = path_problem(code, root, code=True)
@@ -221,8 +245,14 @@ def last_prompt(scr):
     if t > i:
         head = scr.rfind("Accessing workspace:", 0, t)
         m = re.search(r"Accessing workspace:\s*\n+\s*(.+)", scr[max(head, 0):t + 10]) if head >= 0 else None
-        menu = re.search(r"^>\s*Yes, I trust", scr[t:], re.M)
-        return ("trust", m.group(1).strip()) if m and menu else (None, None)
+        if not m:
+            return None, None
+        folder = m.group(1).strip()
+        if re.search(r"^>\s*Yes, I trust", scr[t:], re.M):
+            return "trust", folder
+        if re.search(r"^>\s*No,\s*exit", scr[t:], re.M):
+            return "trust-no", folder
+        return None, None
     if i < 0:
         return None, None
     tail = scr[i + len("Requesting permission for:"):]
@@ -261,7 +291,7 @@ def main():
         print(warn, file=sys.stderr)
         L(warn)
 
-    if hc("get", a.terminal) is None:
+    if hc("get", a.terminal, "--json") is None:
         L("hc unreachable")
         return 3
     t0, n, fails, trusted, need_clear, pressed_at = time.time(), 0, 0, False, False, 0.0
@@ -270,7 +300,7 @@ def main():
             L(f"done file exists; approved {n}")
             return 0
         scr = hc("read", a.terminal)
-        info = hc("get", a.terminal)
+        info = hc("get", a.terminal, "--json")
         if scr is None or info is None:
             fails += 1
             if fails >= 5:
@@ -297,6 +327,10 @@ def main():
             else:
                 time.sleep(2)
                 continue
+        if kind == "trust-no":
+            L("STOP needs review: trust prompt defaults to No for " + clean(payload))
+            print("STOP needs review: trust prompt defaults to No for", clean(payload))
+            return 2
         if kind == "trust":
             if not trusted and canon(payload) == canon(wt):
                 hc("keys", a.terminal, "enter")
@@ -319,7 +353,7 @@ def main():
         print(f"STOP needs review [{why}]:", clean(payload, 500))
         return 2
     L(f"timeout; approved {n}")
-    return 0
+    return 1
 
 
 if __name__ == "__main__":

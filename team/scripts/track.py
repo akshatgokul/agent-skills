@@ -92,7 +92,7 @@ def load(root, name):
 
 
 def save(root, name, state):
-    tmp = root / ".team" / f"{name}.json.tmp"
+    tmp = root / ".team" / f"{name}.json.{os.getpid()}.tmp"
     try:
         tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
         os.replace(tmp, state_file(root, name))  # a crash leaves the old file or the new one, never half
@@ -192,6 +192,8 @@ def add_worktree(root, name, start, state):
     path.parent.mkdir(exist_ok=True)
     git("worktree", "prune", cwd=root)
     git("worktree", "add", "--detach", str(path), start, cwd=root)
+    # Pin base commit under a private ref so git gc cannot prune it while the track is open.
+    git("update-ref", f"refs/team/{name}", state["base"], cwd=root, ok=True)
     (path / ".team").mkdir(exist_ok=True)
     save(root, name, state)
     nested = nested_repos(root, start)
@@ -232,8 +234,14 @@ def cmd_new(root, a):
             fail(f"--copy {item}: not a file inside the repository")
         copies.append((src, src.relative_to(root)))
     for other, state in all_tracks(root).items():
-        if state and state["kind"] == "work" and any(owns([p], q) or owns([q], p) for p in own for q in state["own"]):
-            print(f"warning: overlaps the files owned by {other}; applying both may conflict", file=sys.stderr)
+        if state and state["kind"] == "work":
+            overlaps = (
+                not own
+                or not state["own"]
+                or any(owns([p], q) or owns([q], p) for p in own for q in state["own"])
+            )
+            if overlaps:
+                print(f"warning: overlaps the files owned by {other}; applying both may conflict", file=sys.stderr)
     base = commit_of(tree_of(root), "HEAD", root)
     base = text("rev-parse", base, cwd=root)
     path = add_worktree(root, a.name, base, {"kind": "work", "base": base, "own": own, "applied": None,
@@ -322,31 +330,39 @@ def cmd_apply(root, a):
     print(f"applied {count} file(s) to {root}, uncommitted")
 
 
+def _clear_verify(state):
+    state["verified_tree"] = None
+    state["verified_cmd"] = None
+    state["verified_at"] = None
+
+
 def cmd_verify(root, a):
     state = load(root, a.name)
     folder = usable(root, a.name)
     before = tree_of(folder)
+    # Resolve via shutil.which so Windows .cmd/.bat wrappers (npm, pnpm, etc.) work without shell=True.
+    exe = shutil.which(a.command[0]) or a.command[0]
     try:
-        r = subprocess.run(a.command, cwd=folder)
+        r = subprocess.run([exe, *a.command[1:]], cwd=folder)
     except OSError as e:
-        state["verified_tree"], state["verified_at"] = None, None
+        _clear_verify(state)
         save(root, a.name, state)
         fail(f"could not run {a.command[0]}: {e}. Main repository and track files were not modified; "
              "check that the command exists on PATH and rerun `track.py verify`.")
     except KeyboardInterrupt:
-        state["verified_tree"], state["verified_at"] = None, None
+        _clear_verify(state)
         save(root, a.name, state)
         print(f"verification interrupted for {a.name}; stamp cleared (main repository unchanged).", file=sys.stderr)
         return 130
     after = tree_of(folder)
     if r.returncode != 0:
-        state["verified_tree"], state["verified_at"] = None, None
+        _clear_verify(state)
         save(root, a.name, state)
         print(f"verification failed for {a.name}: exit code {r.returncode} (main repository unchanged; "
               f"track files remain in {folder}).", file=sys.stderr)
         return r.returncode
     if after != before:
-        state["verified_tree"], state["verified_at"] = None, None
+        _clear_verify(state)
         save(root, a.name, state)
         mutated = [p for p, _ in changes(root, before, after)]
         shown = ", ".join(mutated[:10]) + (f" (+{len(mutated) - 10} more)" if len(mutated) > 10 else "")
@@ -369,7 +385,10 @@ def remove_folder(path):
     def retry(func, target, _):  # git marks its files read-only, which Windows won't delete
         os.chmod(target, stat.S_IWRITE)
         func(target)
-    shutil.rmtree(path, onerror=retry)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=retry)
+    else:
+        shutil.rmtree(path, onerror=retry)
 
 
 def cmd_drop(root, a):
@@ -397,8 +416,11 @@ def cmd_drop(root, a):
             except OSError as e:
                 fail(f"could not remove {path}: {e}\nIs its terminal still running?")
     git("worktree", "prune", cwd=root)
+    git("update-ref", "-d", f"refs/team/{a.name}", cwd=root, ok=True)
     for extra in (state_file(root, a.name), root / ".team" / f"{a.name}.json.tmp", root / ".team" / f"{a.name}.patch"):
         extra.unlink(missing_ok=True)
+    for leftover in (root / ".team").glob(f"{a.name}.json.*.tmp"):
+        leftover.unlink(missing_ok=True)
     print(f"dropped {a.name}")
 
 

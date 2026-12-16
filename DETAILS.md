@@ -74,7 +74,7 @@ runner tmux (wrap one of the CLI lines above):
 smoke test: NEEDED before real work (references/recovery.md)
 ```
 
-`MODEL` and `EFFORT` remain placeholders until filled by `~/.agent-skills/models.md` or the Model Gate.
+`MODEL`, `EFFORT`, and (when `claude` falls back to `acceptEdits`) `TEST COMMAND` remain placeholders until filled by `~/.agent-skills/models.md`, the Model Gate, or your project's verify command. Smoke-test records are stored in `~/.agent-skills/smoke.json` (never inside the installed skill folder).
 
 ### Updating and uninstalling
 
@@ -137,7 +137,9 @@ Passing `--allow-exec` logs a warning to `stderr` and `approver.log`, and additi
 - `python -m unittest|pytest|py_compile`
 - `pytest` / `py.test`
 - Relative Python scripts (`python <script>.py`)
-- `python -c` snippets that do not match the `PY_DENY` module/call denylist or touch paths outside the worktree
+- `python -c` single-argument snippets that stay free of shell metacharacters, do not match the `PY_DENY` module/call denylist, and do not touch paths outside the worktree
+
+Exit codes: `0` done/finished, `1` timeout, `2` `STOP needs review` (including trust prompts that do not default to Yes), `3` `hc` unreachable.
 
 Because `--allow-exec` runs code written by the agent, use it **only** on throwaway worktrees of trusted repositories where no credentials or sensitive data are reachable. Otherwise keep default read-only mode and approve test runs yourself, or isolate the agent in a container/low-privilege account.
 
@@ -183,10 +185,10 @@ Other utilities:
 ## Tests
 
 ```bash
-python -W ignore -m unittest discover -s team/scripts -p "test_*.py" -v
+python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-Runs completely offline (no network, API keys, or external CLIs). Covers `track.py` against real temporary Git repositories, `install.py`, `preflight.py`, `quota.py`, `receipt.py`, `self.py`, `approver.py`, and Markdown/frontmatter integrity (`test_docs.py`).
+Runs completely offline (no network, API keys, or external CLIs). Covers `track.py` against real temporary Git repositories, `install.py`, `preflight.py`, `quota.py`, `receipt.py`, `self.py`, `approver.py`, and Markdown/frontmatter integrity (`tests/test_docs.py`).
 
 ## Adding a skill
 
@@ -212,6 +214,7 @@ team/
   references/                  gate.md, workflow.md, quota.md, optional-modes.md, routing.md, patterns.md,
                                brief-snippets.md, permissions.md, recovery.md, adapters/{native-subagents,tmux,herdr}.md
   scripts/                     track.py, preflight.py, receipt.py, quota.py, approver.py (optional Windows/Herdr),
-                               self.py (optional Herdr/Hermes terminal locator), plus test_*.py offline suite
+                               self.py (optional Herdr/Hermes terminal locator)
   templates/                   brief.md, review.md, bakeoff/
+tests/                         Offline unittest suite (test_*.py) and approver bypass cases (approver_cases.py)
 ```

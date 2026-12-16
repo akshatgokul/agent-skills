@@ -60,7 +60,10 @@ def remove(path):
     if path.is_symlink():
         path.unlink()  # a directory symlink on Windows is removed by unlink as well
     elif path.is_dir():
-        shutil.rmtree(path, onerror=_writable)
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=_writable)
+        else:
+            shutil.rmtree(path, onerror=_writable)
     else:
         path.unlink()
 
@@ -89,31 +92,61 @@ def install(root, target, names, symlink=False, force=False):
     if errors:
         return [], errors
     done = []
+    backups = []
+    pid = os.getpid()
     for name in names:
         src, dst = root / name, target / name
+        stage = target / f".{name}.installing.{pid}"
+        backup = target / f".{name}.backup.{pid}"
         try:
-            if present(dst):
-                remove(dst)
+            if present(stage):
+                remove(stage)
             if symlink:
-                os.symlink(src, dst, target_is_directory=True)
+                os.symlink(src, stage, target_is_directory=True)
             else:
-                shutil.copytree(src, dst, ignore=IGNORE)
+                shutil.copytree(src, stage, ignore=IGNORE)
+            if present(dst):
+                if present(backup):
+                    remove(backup)
+                os.rename(dst, backup)
+                backups.append((dst, backup))
+            os.rename(stage, dst)
         except (OSError, NotImplementedError) as exc:
             if symlink:
                 errors.append(link_failed_message(exc))
             else:
                 errors.append(f"could not install {name} into {dst}: {exc}. Fix permissions or free space and rerun.")
-            # Roll back partial destination and any skills installed earlier in this same run.
-            for prev in [name, *reversed(done)]:
+            if present(stage):
+                try:
+                    remove(stage)
+                except OSError:
+                    pass
+            # Roll back newly installed skills from this run and restore any replaced prior installs.
+            for prev in reversed(done):
                 prev_dst = target / prev
                 if present(prev_dst):
                     try:
                         remove(prev_dst)
                     except OSError:
                         pass
+            for orig_dst, orig_backup in reversed(backups):
+                try:
+                    if present(orig_dst):
+                        remove(orig_dst)
+                    if present(orig_backup):
+                        os.rename(orig_backup, orig_dst)
+                except OSError:
+                    pass
             done = []
+            backups = []
             break
         done.append(name)
+    for _, orig_backup in backups:
+        if present(orig_backup):
+            try:
+                remove(orig_backup)
+            except OSError:
+                pass
     return done, errors
 
 
@@ -147,16 +180,25 @@ def run_preflight(target, native):
     return subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode
 
 
+def _clean_field(field_name, value, default):
+    val = value.strip()
+    if not val:
+        return default
+    if any(ch in val for ch in ("\r", "\n", ",")):
+        raise ValueError(f"{field_name} cannot contain commas or newlines")
+    return val
+
+
 def format_models_line(author, review="", judge="", overflow="", never_judge="", modes=""):
     """Build the canonical user-chosen-models line used by goal-driver and team."""
-    author = author.strip()
+    author = _clean_field("AUTHOR_MODEL", author, "")
     if not author:
         raise ValueError("AUTHOR_MODEL is required; no model is chosen automatically")
-    review = review.strip() or "none"
-    judge = judge.strip() or "none"
-    overflow = overflow.strip() or "none"
-    never_judge = never_judge.strip() or "none"
-    modes = modes.strip() or "default"
+    review = _clean_field("REVIEW_MODEL", review, "none")
+    judge = _clean_field("JUDGE_MODEL", judge, "none")
+    overflow = _clean_field("OVERFLOW_MODEL", overflow, "none")
+    never_judge = _clean_field("never-judge", never_judge, "none")
+    modes = _clean_field("modes", modes, "default")
     return (
         f"user-chosen-models: author={author}, judge={judge}, review={review}, "
         f"overflow={overflow}, never-judge={never_judge}, modes: {modes}"
@@ -187,7 +229,11 @@ def init_models(models_file, input_fn=None):
         print("\ncancelled; preset not written (existing config unchanged).", file=sys.stderr)
         return 1
 
-    line = format_models_line(author, review, judge, overflow, never_judge)
+    try:
+        line = format_models_line(author, review, judge, overflow, never_judge)
+    except ValueError as exc:
+        print(f"error: {exc}; preset not written (existing config unchanged).", file=sys.stderr)
+        return 1
     models_file.parent.mkdir(parents=True, exist_ok=True)
     content = (
         "# Default model choices for goal-driver and team skills.\n"
@@ -223,6 +269,8 @@ def main(argv=None, root=ROOT):
 
     if not args.target and not args.init_models:
         ap.error("--target is required (unless running --init-models alone)")
+    if args.uninstall and args.init_models:
+        ap.error("--uninstall cannot be combined with --init-models")
 
     models_file = Path(os.path.expandvars(args.models_file)).expanduser().resolve()
     if not args.target:
