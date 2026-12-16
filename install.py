@@ -91,16 +91,28 @@ def install(root, target, names, symlink=False, force=False):
     done = []
     for name in names:
         src, dst = root / name, target / name
-        if present(dst):
-            remove(dst)
-        if symlink:
-            try:
+        try:
+            if present(dst):
+                remove(dst)
+            if symlink:
                 os.symlink(src, dst, target_is_directory=True)
-            except (OSError, NotImplementedError) as exc:
+            else:
+                shutil.copytree(src, dst, ignore=IGNORE)
+        except (OSError, NotImplementedError) as exc:
+            if symlink:
                 errors.append(link_failed_message(exc))
-                break
-        else:
-            shutil.copytree(src, dst, ignore=IGNORE)
+            else:
+                errors.append(f"could not install {name} into {dst}: {exc}. Fix permissions or free space and rerun.")
+            # Roll back partial destination and any skills installed earlier in this same run.
+            for prev in [name, *reversed(done)]:
+                prev_dst = target / prev
+                if present(prev_dst):
+                    try:
+                        remove(prev_dst)
+                    except OSError:
+                        pass
+            done = []
+            break
         done.append(name)
     return done, errors
 
@@ -156,35 +168,40 @@ def init_models(models_file, input_fn=None):
     if input_fn is None:
         input_fn = input
     print(f"\nOne-time model setup -> {models_file}")
-    print("No model is chosen automatically. Use model ids from your CLI's own listing (blank = none/default).")
+    print("No model is chosen automatically. Use model ids from your CLI's own listing (press Enter to skip optional roles).")
     if models_file.is_file():
         for line in models_file.read_text(encoding="utf-8", errors="replace").splitlines():
             if line.strip().startswith("user-chosen-models:"):
                 print(f"Current preset: {line.strip()}")
                 break
     try:
-        author = input_fn("AUTHOR_MODEL (required, e.g. <model-id> [effort]): ")
+        author = input_fn("AUTHOR_MODEL (required, e.g. <model-id> [effort] or 'current'): ")
         if not author.strip():
-            print("error: AUTHOR_MODEL is required; preset not written.", file=sys.stderr)
+            print("error: AUTHOR_MODEL is required; preset not written (existing config unchanged).", file=sys.stderr)
             return 1
-        review = input_fn("REVIEW_MODEL (different family recommended; blank for none): ")
-        judge = input_fn("JUDGE_MODEL (for goal-driver loops; blank for none): ")
-        overflow = input_fn("OVERFLOW_MODEL (optional quota backup; blank for none): ")
-        never_judge = input_fn("never-judge (models excluded from judging/review; blank for none): ")
-        modes = input_fn("Forced modes (e.g. Reframe, Overnight contract; blank for default): ")
+        review = input_fn("REVIEW_MODEL (optional; different family recommended, Enter to skip): ")
+        judge = input_fn("JUDGE_MODEL (optional, for goal-driver loops; Enter to skip): ")
+        overflow = input_fn("OVERFLOW_MODEL (optional quota backup; Enter to skip): ")
+        never_judge = input_fn("never-judge (optional, excluded from judging/review; Enter to skip): ")
     except (EOFError, KeyboardInterrupt):
-        print("\ncancelled; preset not written.", file=sys.stderr)
+        print("\ncancelled; preset not written (existing config unchanged).", file=sys.stderr)
         return 1
 
-    line = format_models_line(author, review, judge, overflow, never_judge, modes)
+    line = format_models_line(author, review, judge, overflow, never_judge)
     models_file.parent.mkdir(parents=True, exist_ok=True)
     content = (
         "# Default model choices for goal-driver and team skills.\n"
         "# Inherited automatically by the Model Gate unless GOAL.md or the current session overrides it.\n"
+        "# Optional modes stay off unless triggered or invoked by name.\n"
         "# Edit this file, delete it, or rerun `install.py --init-models` to change.\n\n"
         f"{line}\n"
     )
-    models_file.write_text(content, encoding="utf-8")
+    tmp = models_file.with_name(f"{models_file.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, models_file)
+    finally:
+        tmp.unlink(missing_ok=True)
     print(f"\nSaved {models_file}:\n  {line}")
     return 0
 

@@ -194,6 +194,47 @@ class Gates(Base):
         write(self.wt("g"), "mark.txt", "x")
         track("verify", "g", "--", sys.executable, "-c", "import os,sys; sys.exit(0 if os.path.exists('mark.txt') else 1)", cwd=self.root)
 
+    def test_verify_rejects_tracked_source_mutation_during_verify(self):
+        self.new("g")
+        write(self.wt("g"), "a.txt", "before verify\n")
+        # Verification command exits 0, but mutates a tracked file while running.
+        rc, out = track(
+            "verify", "g", "--", sys.executable, "-c",
+            "open('a.txt', 'w', encoding='utf-8').write('mutated during verify\\n')",
+            cwd=self.root, check=False,
+        )
+        self.assertNotEqual(rc, 0, f"verify must fail when command mutates files:\n{out}")
+        self.assertIn("modified during verification", out)
+        self.assertIn("a.txt", out)
+        # Apply must refuse because the mutated tree was never verified cleanly.
+        rc2, out2 = track("apply", "g", cwd=self.root, check=False)
+        self.assertNotEqual(rc2, 0, out2)
+        self.assertIn("not passed verification", out2)
+
+    def test_verify_allows_ignored_file_creation_during_verify(self):
+        write(self.root, ".gitignore", "*.log\n")
+        git("add", ".gitignore", cwd=self.root)
+        git("commit", "-qm", "ignore logs", cwd=self.root)
+        self.new("g")
+        write(self.wt("g"), "a.txt", "tested\n")
+        track(
+            "verify", "g", "--", sys.executable, "-c",
+            "open('run.log', 'w', encoding='utf-8').write('ok\\n')",
+            cwd=self.root,
+        )
+        track("apply", "g", cwd=self.root)
+        self.assertEqual(read(self.root, "a.txt"), b"tested\n")
+
+    def test_verify_invalidates_prior_pass_on_subsequent_failure(self):
+        self.new("g")
+        write(self.wt("g"), "a.txt", "v1\n")
+        track("verify", "g", "--", sys.executable, "-c", "pass", cwd=self.root)
+        rc, _ = track("verify", "g", "--", sys.executable, "-c", "raise SystemExit(2)", cwd=self.root, check=False)
+        self.assertEqual(rc, 2)
+        rc2, out2 = track("apply", "g", cwd=self.root, check=False)
+        self.assertNotEqual(rc2, 0)
+        self.assertIn("not passed verification", out2)
+
     def test_outside_own_blocked_then_allowed(self):
         self.new("o", "--own", "src"); write(self.wt("o"), "a.txt", "oops\n")
         rc, out = track("check", "o", cwd=self.root, check=False)
@@ -241,10 +282,15 @@ class Drop(Base):
 
     def test_drop_after_apply_then_new_edit_refuses(self):
         self.new("d"); write(self.wt("d"), "n.txt", "n\n"); self.verify_apply("d")
-        track("drop", "d", cwd=self.root, check=False)  # may or may not; next case is the point
-        if self.wt("d").exists():
-            write(self.wt("d"), "n.txt", "later\n")
-            rc, _ = track("drop", "d", cwd=self.root, check=False); self.assertNotEqual(rc, 0)
+        # Editing after apply must block drop until applied or forced
+        write(self.wt("d"), "n.txt", "later\n")
+        rc, out = track("drop", "d", cwd=self.root, check=False)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("not applied", out)
+        # ls must report verify stale rather than verified
+        _, ls_out = track("ls", cwd=self.root)
+        self.assertIn("verify stale", ls_out)
+        track("drop", "d", "--force", cwd=self.root)
 
     def test_broken_track_listed_and_droppable(self):
         self.new("b")

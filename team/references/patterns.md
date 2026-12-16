@@ -1,6 +1,6 @@
 # Team patterns (adapted from cursor/plugins pstack, MIT)
 
-Three multi-agent patterns that sit on top of the normal workflow, plus a cheap advisor check. Each uses tracks and the user's chosen models (`AUTHOR_MODEL`, `REVIEW_MODEL`). There is no launch cap; these patterns are a deliberate use of quota. The swarm in `optional-modes.md` (mode 3) extends Arena with deliberately high-entropy candidates.
+Three multi-agent patterns that sit on top of the normal workflow, plus a cheap advisor check. Each uses tracks and the user's chosen models (`AUTHOR_MODEL`, `REVIEW_MODEL`). These patterns are a deliberate use of quota; get user authorisation when extra launches exceed the normal budget. `Parallel prototypes` in `optional-modes.md` extends Arena with deliberately diverse throwaway candidates.
 
 ## Arena: N candidates, pick a base, graft the best parts
 
@@ -10,7 +10,7 @@ Use when one attempt at a non-trivial artifact (a design, a parser, a strategy m
 2. Fan out. Two or more candidates, from different families when the user chose more than one (for example `AUTHOR_MODEL` and `REVIEW_MODEL`), each in its own track with its own `--own` path. Never let candidates share a folder.
 3. Pick a base. Read every candidate end to end. Score each against the rubric criterion by criterion, not on feel. Optionally have a third read-only reviewer (a different family than the base's author when available) score them by label.
 4. Graft. Walk each losing candidate once more for one or two things worth porting. Fold them into the base by hand so the result stays coherent. If the candidates converge on one shape, ship the consensus and skip grafting. If they diverge wildly, the frame was under-specified: reframe and rerun instead of averaging.
-5. Verify the merged artifact like any other output (`verify-this`, the acceptance check, a hidden check the candidates never saw).
+5. Verify the merged artifact with real command output: run the acceptance check and a hidden check the candidates never saw.
 
 Output: the artifact plus a short note naming the base and why, each graft and its source, what was rejected, and the verification result.
 

@@ -23,6 +23,9 @@ TASK = '"Read .team/brief.md and do it."'
 CLIS = ("claude", "agy", "codex", "opencode", "grok")
 
 
+TIMED_OUT = set()
+
+
 def run(*cmd):
     """(exit code, output), or None if the program is missing or hangs."""
     exe = shutil.which(cmd[0])
@@ -30,7 +33,10 @@ def run(*cmd):
         return None
     try:
         r = subprocess.run([exe, *cmd[1:]], capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        TIMED_OUT.add(cmd[0])
+        return None
+    except OSError:
         return None
     return r.returncode, (r.stdout + b"\n" + r.stderr).decode("utf-8", "replace")
 
@@ -206,17 +212,21 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     native, passed = "--native" in argv, "--passed" in argv
-    problems, notes = [], []
+    TIMED_OUT.clear()
+    problems, notes, unverified = [], [], []
     if sys.version_info < (3, 10):
         problems.append(f"Python 3.10+ is required (this is {sys.version.split()[0]})")
     git = version("git")
     if not git:
-        problems.append("git was not found")
+        problems.append("git was not found" + (" (timed out)" if "git" in TIMED_OUT else ""))
     found = {}
     for name in CLIS:
         v, line = CHECKS[name](notes)
         if v:
             found[name] = (v, line)
+        elif name in TIMED_OUT:
+            unverified.append(name)
+            notes.append(f"{name} timed out during --version/--help (unverified; check CLI health)")
         else:
             notes.append(f"{name} was not found, so plan without it")
     if not found and not native:
@@ -228,6 +238,10 @@ def main(argv):
     print(f"{sys.platform}, git {git or '-'}, python {sys.version.split()[0]}, "
           + ", ".join(f"{n} {found[n][0] if n in found else '-'}" for n in CLIS))
     print("runners: " + (", ".join(rn) or "none detected"))
+    req_status = "ok" if not problems else "MISSING"
+    opt_found = sorted(found)
+    print(f"capabilities: required={req_status}; optional-clis={','.join(opt_found) or 'none'}; "
+          f"unverified={','.join(sorted(unverified)) or 'none'}")
     if "agy" in found:
         print("reminder: run `agy models` for valid --model slugs (agy fails on invalid ones)")
     for p in problems:

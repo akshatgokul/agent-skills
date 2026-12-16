@@ -127,6 +127,24 @@ class SymlinkDenied(Base):
         self.assertIn("could not create a symlink", err)
         self.assertTrue("--copy" in err or "without --symlink" in err)
 
+    def test_partial_install_failure_rolls_back_earlier_skills(self):
+        calls = {"n": 0}
+        real_copy = I.shutil.copytree
+
+        def fail_second(src, dst, *args, **kw):
+            if Path(dst).parent == self.target:
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise OSError("disk full")
+            return real_copy(src, dst, *args, **kw)
+
+        with mock.patch.object(I.shutil, "copytree", side_effect=fail_second):
+            rc, _, err = cli("--target", str(self.target))
+        self.assertEqual(rc, 1)
+        self.assertIn("disk full", err)
+        # First skill installed in the same failing run must have been rolled back
+        self.assertEqual(list(self.target.iterdir()), [])
+
 
 class Uninstall(Base):
     def test_removes_installed_skills_only(self):
@@ -206,7 +224,7 @@ class Preflight(Base):
 class InitModels(Base):
     def test_writes_preset_file_standalone(self):
         preset = Path(self._tmp.name) / "models.md"
-        answers = iter(["model-a high", "model-b", "model-b", "", "model-c", ""])
+        answers = iter(["model-a high", "model-b", "model-b", "", "model-c"])
         out, err = io.StringIO(), io.StringIO()
         with mock.patch("builtins.input", side_effect=answers), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = I.main(["--init-models", "--models-file", str(preset)])
@@ -216,6 +234,11 @@ class InitModels(Base):
             "user-chosen-models: author=model-a high, judge=model-b, review=model-b, overflow=none, never-judge=model-c, modes: default",
             text,
         )
+
+    def test_format_models_line_backward_compatible_with_modes(self):
+        line = I.format_models_line("model-a", "model-b", modes="Reframe")
+        self.assertIn("modes: Reframe", line)
+        self.assertIn("author=model-a", line)
 
     def test_blank_author_refuses_to_write(self):
         preset = Path(self._tmp.name) / "models.md"
@@ -228,12 +251,12 @@ class InitModels(Base):
 
     def test_install_and_init_models_together(self):
         preset = Path(self._tmp.name) / "models.md"
-        answers = iter(["model-a", "model-b", "", "", "", "Reframe"])
+        answers = iter(["model-a", "model-b", "", "", ""])
         with mock.patch("builtins.input", side_effect=answers):
             rc, out, err = cli("--target", str(self.target), "--skills", "team", "--init-models", "--models-file", str(preset))
         self.assertEqual(rc, 0, err)
         self.assertTrue((self.target / "team" / "SKILL.md").is_file())
-        self.assertIn("modes: Reframe", preset.read_text(encoding="utf-8"))
+        self.assertIn("modes: default", preset.read_text(encoding="utf-8"))
         self.assertIn("Saved", out)
 
     def test_shows_existing_preset_and_keeps_on_cancel(self):

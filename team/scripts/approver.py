@@ -2,16 +2,20 @@
 
 Keep an interactive agent terminal (agy -i) unblocked by approving ONLY plainly safe permission prompts.
 
-  approver.py TERMINAL --worktree PATH [--done FILE] [--timeout SEC] [--log FILE]
+  approver.py TERMINAL --worktree PATH [--allow-exec] [--done FILE] [--timeout SEC] [--log FILE]
 
 Run it in the BACKGROUND (terminal background=true, notify=true) right after launching the sibling.
 It polls `hc read TERMINAL`. When the bottom prompt is a command permission request it presses enter
 ONLY if validate() accepts the command; otherwise it exits 2 ("STOP needs review") and the coordinator decides.
 
-WHAT THIS IS: an accident guard. It is NOT a sandbox. Anything it auto-approves can still run code the
-agent wrote (python scripts, unit tests, `python -c`): that is trusted execution inside the worktree.
-Use it for throwaway worktrees with no credentials in reach. Where real secrets or data are reachable,
-do not auto-approve, or run the agent under a low-privilege account or container.
+WHAT THIS IS: an accident guard. It is NOT a sandbox.
+By default (without --allow-exec), it auto-approves ONLY read-only inspection commands (listing,
+reading files inside the worktree, read-only git subcommands, `python --version`). It does NOT
+auto-approve commands that execute code the agent wrote (`python <script>.py`, `python -c`,
+`python -m unittest|pytest|py_compile`, `pytest`, `node -e`, etc.).
+Pass `--allow-exec` to opt in to trusted execution of Python tests/scripts inside throwaway
+worktrees with no credentials or real data reachable. Where real secrets or data are reachable,
+do not use `--allow-exec`, or run the agent under a low-privilege account or container.
 
 Design (fail closed; from a security review):
  - screen: only the LAST permission prompt counts; the command is what sits between the last
@@ -39,13 +43,26 @@ import sys
 import time
 from pathlib import Path
 
-READONLY = {
-    "get-childitem", "gci", "ls", "dir", "get-content", "gc", "cat", "type", "test-path",
-    "get-location", "pwd", "select-string", "sls", "measure-object", "resolve-path",
+# Single source of truth for auto-approved command patterns.
+# Read-only patterns are enabled by default; code-execution patterns require explicit `--allow-exec`.
+AUTO_APPROVE_PATTERNS = {
+    "readonly_verbs": frozenset({
+        "get-childitem", "gci", "ls", "dir", "get-content", "gc", "cat", "type", "test-path",
+        "get-location", "pwd", "select-string", "sls", "measure-object", "resolve-path",
+    }),
+    "git_readonly_subcommands": frozenset({"status", "diff", "log", "show", "ls-files", "rev-parse"}),
+    "python_verbs": frozenset({"python", "python3", "py", "pythonw"}),
+    "python_version_flags": frozenset({"--version", "-V"}),
+    # Enabled ONLY with `--allow-exec` (executes code inside the worktree):
+    "exec_python_modules": frozenset({"unittest", "pytest", "py_compile"}),
+    "exec_test_verbs": frozenset({"pytest", "py.test"}),
+    "exec_python_script_re": re.compile(r"(?:\.?\w[\w .-]*[\\/])*\w[\w .-]*\.py"),
 }
-GIT_OK = {"status", "diff", "log", "show", "ls-files", "rev-parse"}
+
+READONLY = AUTO_APPROVE_PATTERNS["readonly_verbs"]
+GIT_OK = AUTO_APPROVE_PATTERNS["git_readonly_subcommands"]
 GIT_BAD_ARG = re.compile(r"^(--output|-c$|-C$|--ext-diff|--textconv|--exec|--no-index|--git-dir|--work-tree|-o$)", re.I)
-PYTHONS = {"python", "python3", "py", "pythonw"}
+PYTHONS = AUTO_APPROVE_PATTERNS["python_verbs"]
 
 FORBIDDEN_CHARS = re.compile(r"[;|&<>`$(){}~^\r\n\x00-\x08\x0b\x0c\x0e-\x1f\u2026\u22ef]")
 TRUNCATED = re.compile(r"lines? hidden|\u22ef|\u2026|\.\.\.\s*$")
@@ -136,8 +153,12 @@ def path_problem(text, root, code=False):
     return None
 
 
-def validate(cmd, root):
-    """(ok, reason). ok=True only for one plainly safe, fully visible command."""
+def validate(cmd, root, allow_exec=False):
+    """(ok, reason). ok=True only for one plainly safe, fully visible command.
+
+    By default (allow_exec=False), commands that execute agent-written code (`python -c`,
+    `python <script>.py`, `python -m unittest|pytest|py_compile`, `pytest`) are denied.
+    """
     c = cmd.strip()
     if not c:
         return False, "empty"
@@ -149,6 +170,8 @@ def validate(cmd, root):
     verb = unquote(toks[0]).lower().replace(".exe", "") if toks else ""
     is_py = verb in PYTHONS or bool(re.search(r"[\\/]scripts[\\/]python$", verb))
     if is_py and len(toks) >= 3 and unquote(toks[1]) == "-c":
+        if not allow_exec:
+            return False, "python -c executes code (pass --allow-exec to auto-approve)"
         code = " ".join(toks[2:])
         if PY_DENY.search(code):
             return False, "python -c uses a module/call on the deny list"
@@ -173,14 +196,20 @@ def validate(cmd, root):
         return True, "git read-only"
     if is_py:
         args = [unquote(t) for t in toks[1:]]
-        if args in (["--version"], ["-V"]):
+        if len(args) == 1 and args[0] in AUTO_APPROVE_PATTERNS["python_version_flags"]:
             return True, "python version"
-        if len(args) >= 2 and args[0] == "-m" and args[1].lower() in ("unittest", "pytest", "py_compile"):
+        if len(args) >= 2 and args[0] == "-m" and args[1].lower() in AUTO_APPROVE_PATTERNS["exec_python_modules"]:
+            if not allow_exec:
+                return False, f"python -m {args[1]} executes code (pass --allow-exec to auto-approve)"
             return True, "python test run (trusted execution inside worktree)"
-        if args and re.fullmatch(r"(?:\.?\w[\w .-]*[\\/])*\w[\w .-]*\.py", args[0]):
+        if args and AUTO_APPROVE_PATTERNS["exec_python_script_re"].fullmatch(args[0]):
+            if not allow_exec:
+                return False, "python script executes code (pass --allow-exec to auto-approve)"
             return True, "python script (trusted execution inside worktree)"
         return False, "python form not allowed"
-    if verb in ("pytest", "py.test"):
+    if verb in AUTO_APPROVE_PATTERNS["exec_test_verbs"]:
+        if not allow_exec:
+            return False, f"{verb} executes code (pass --allow-exec to auto-approve)"
         return True, "pytest (trusted execution inside worktree)"
     return False, f"verb {clean(verb, 40)!r} not on allow-list"
 
@@ -211,6 +240,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("terminal")
     ap.add_argument("--worktree", required=True)
+    ap.add_argument("--allow-exec", action="store_true",
+                    help="also auto-approve Python scripts, pytest, unittest, py_compile and python -c inside the worktree")
     ap.add_argument("--done")
     ap.add_argument("--timeout", type=int, default=1500)
     ap.add_argument("--log")
@@ -223,6 +254,12 @@ def main():
     def L(msg):
         with open(logp, "a", encoding="utf-8") as f:
             f.write(time.strftime("%H:%M:%S ") + msg + "\n")
+
+    if a.allow_exec:
+        warn = ("WARNING: --allow-exec enabled; approver.py will auto-approve Python scripts/tests/python -c "
+                "inside the worktree. Use only on throwaway worktrees with no credentials or real data reachable.")
+        print(warn, file=sys.stderr)
+        L(warn)
 
     if hc("get", a.terminal) is None:
         L("hc unreachable")
@@ -270,7 +307,7 @@ def main():
             L("STOP needs review: trust prompt for " + clean(payload))
             print("STOP needs review: trust prompt for", clean(payload))
             return 2
-        ok, why = validate(payload, str(wt))
+        ok, why = validate(payload, str(wt), allow_exec=a.allow_exec)
         if ok:
             hc("keys", a.terminal, "enter")
             n += 1

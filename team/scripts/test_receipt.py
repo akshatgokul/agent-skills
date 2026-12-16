@@ -136,6 +136,18 @@ class Main(unittest.TestCase):
         self.assertEqual(self.run_main(["--help"], None)[0], 2)
         self.assertEqual(self.run_main(["impl", "--note"], None)[0], 2)
 
+    def test_sanitize_argv_redacts_secrets(self):
+        argv = ["claude", "--model", "M1", "--api-key", "sk-secret-123", "--token=tok-456", "OPENAI_API_KEY=sk-789"]
+        rc, _, _, _ = self.run_main(["impl"], FakeRun(json.dumps(term(argv))))
+        self.assertEqual(rc, 0)
+        rec = self.last_record()
+        joined = " ".join(rec["argv"])
+        self.assertNotIn("sk-secret-123", joined)
+        self.assertNotIn("tok-456", joined)
+        self.assertNotIn("sk-789", joined)
+        self.assertIn("[REDACTED]", joined)
+        self.assertEqual(rec["model"], "M1")
+
 
 if __name__ == "__main__":
     unittest.main()

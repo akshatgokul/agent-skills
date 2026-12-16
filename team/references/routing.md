@@ -45,13 +45,13 @@ Costs 1 launch per contender; do it with the user's ok, then record the result i
 
 Harder bake-off candidates (not yet run): a concurrency bug (race in a small queue/cache with a deterministic repro under a stress harness), a refactor under a large existing test suite, a security-sensitive parser. These are where model sizes and families should separate.
 
-## Panel mode (design decisions, SOURCED from pstack's arena/interrogate idea)
+## Panel mode (independent multi-family design check)
 
-For an architecture or risky-design call where being wrong is expensive, ask 2 models from different families (`AUTHOR_MODEL` and `REVIEW_MODEL`) the SAME question independently, read-only (no tools that write), then compare:
+Panel mode means asking 2 models from different families (`AUTHOR_MODEL` and `REVIEW_MODEL`, where "different family" means a distinct vendor or model lineage so blind spots differ) the SAME question independently, read-only (no tools that write), then comparing answers for an architecture or hard-to-reverse design call:
 - Use each CLI's read-only/print form from preflight's lines (plan or read-only mode runs no commands, so a headless run is fine for a question).
 - Give each the same context file, not each other's answers (independence is the point).
 - The coordinator synthesizes: where they agree, proceed (still ask what would make both wrong); where they differ, test it if a test can settle it, otherwise bring both positions to the user (SKILL.md disagreements rule).
-- Costs 2 launches (no cap). Use only for decisions that are hard to reverse.
+- Costs 2 launches. Use only for decisions that are hard to reverse, within the user's authorised launch budget.
 
 ## Provenance and silent fallback (SOURCED from open-pstack's receipts / "never switch to a weaker model")
 

@@ -1,142 +1,96 @@
 # Optional modes
 
-Single source of truth for `team` and `goal-driver`. Each mode: Trigger, Steps, Done-check, Cost. Refer to modes by name.
+Single source of truth for `team` and `goal-driver`. Modes are **off by default** and are not asked at the Model Gate. A mode turns on only when its Trigger is true or the user invokes it by name; when applied automatically, announce it in one line (e.g., `"Using Reframe: unfamiliar domain"`).
 
-How modes switch on: the gate offers four to force on from turn 1 (Reframe, Ambitious gated goal, Overnight contract, Entropy swarm; `references/gate.md`). Any mode applies when its Trigger is true, or when the user names it at any time. A mode that applies unforced gets one line ("Using reframe: unfamiliar domain"). A mode changes how work is framed, split or pushed; it never replaces a real run, real output or a hidden check, and the host skill's verification rules, stuck rules and safety defaults stay on.
+Every mode keeps all verification, stuck-detection, and safety rules in force. Model placeholders (`AUTHOR_MODEL`, `REVIEW_MODEL`, `JUDGE_MODEL`, `OVERFLOW_MODEL`) come from `references/gate.md`.
 
-Placeholders `AUTHOR_MODEL`, `REVIEW_MODEL`, `JUDGE_MODEL`, `OVERFLOW_MODEL` are the user's gate answer. Launches, worktrees, `--parent`, receipts and quota checks work as in `team`.
+| Mode | Trigger | Cost |
+|---|---|---|
+| Reframe | Vague goal or unfamiliar domain | 1 read-only turn |
+| Ambitious gated goal | Large target (big speedup, major deletion, invariant proof) or progress stalling on small tweaks | Same loop, stricter target |
+| In-product feedback & playtesting | Interactive or stateful software (UI, game, workflow, simulator) where external tests miss user-visible bugs | Instrumentation + seeded runs |
+| Overnight contract | User leaving or work outliving the current session | 1 scheduled job + `DECISIONS.tsv` |
+| Parallel prototypes | Wide design space where one attempt would lock in a weak shape (ask user first if > 3 launches) | 3–5 throwaway tracks |
+| Named durable agents | Same specialized role recurs across turns or tracks | 1 persistent agent per role |
 
-| Tier | Mode | Trigger | Cost |
-|---|---|---|---|
-| 1 | Reframe | vague goal or unfamiliar domain | 1 read-only turn |
-| 1 | Ambitious gated goal | big multiple, big deletion or proof; or only small tweaks landing | same loop, harder target |
-| 1 | In-product feedback loops | interactive or stateful product | instrumentation work |
-| 1 | Agent playtesting | a game, UI, workflow or simulator exists | bots or one agent |
-| 1 | Overnight contract | user leaving, or work outlives the session | cron job + decision log |
-| 1 | Entropy swarm | wide design space; one attempt would lock in the default | 3 to 5 throwaway launches |
-| 2 | Named durable agents | same role recurs across turns or tracks | one long-lived terminal per role |
-| 2 | Performance management | 1:1 request, track end, repeated failure class | 1 short message per agent |
-| 2 | Calm rage dial | timid, hedging or minimal output | none |
-
-# Tier 1: core modes
+---
 
 ## Reframe (vocabulary expansion)
 
-Trigger: the goal is vague ("make it better", "make it feel good"), or the domain's expert terms are unknown to you (rendering, scheduling, auction design, a data format).
+**Trigger:** The goal is vague (`"make it better"`), or you lack the domain's expert vocabulary (rendering, scheduling, protocols, data formats).
 
-Steps:
-1. Ask a model (a read-only subagent if your harness supports it, or a read-only sibling on `REVIEW_MODEL` or any chosen model): "List the terms an expert in <domain> would use for this problem: failure modes, standard techniques, metrics, known pitfalls, and the 3 to 5 most relevant bodies of work. Then restate my problem in those terms in at most 10 lines." The answer is input, not truth.
-2. Check every term the plan depends on against a real source (docs, repo, quick search). A term with no source stays out of the contract.
-3. Write the restatement into GOAL.md `## Framing` or the brief; plan and acceptance use those terms.
+**Steps:**
+1. Ask a read-only subagent or `REVIEW_MODEL`: *"List the terms an expert in `<domain>` uses for this problem: failure modes, standard techniques, metrics, pitfalls, and key references. Restate my problem in those terms in <= 10 lines."* Treat the reply as input, not truth.
+2. Verify every term the plan relies on against real docs, repo code, or primary sources; drop unverified terms.
+3. Write the restatement into `GOAL.md` (`## Framing`) or the brief and phrase acceptance checks in those terms.
 
-Done-check: GOAL.md or the brief carries the restatement and each acceptance check is phrased in the expert terms.
-Cost: one read-only turn.
+**Done-check:** `GOAL.md` or the brief contains the verified framing and acceptance checks use concrete domain metrics.
 
-## Ambitious gated goal ("delusional but gated")
+---
 
-Trigger: a deliberately large target ("10 to 100 times faster", "delete half the code without changing behavior", "prove every implicit invariant or produce a counterexample"), or the loop only makes small tweaks to a target that should move a lot.
+## Ambitious gated goal
 
-Steps:
-1. Define the floor before any work: exact command or artifact, baseline number from a real run, behavior-preservation check (tests, golden outputs, differential test against the old version). No floor, no ambitious goal: replace the target with a testable one and say so.
-2. A number needs `measurement-sanity`; a deletion needs the preserved-behavior check before and after; an invariant claim needs a property test (`property-based-testing`) or a concrete counterexample.
-3. Small-tweak detector: two consecutive checkpoints each closing under 10 percent of the remaining gap (or deleting under 10 percent of the target) means stop nibbling. Raise the stakes (target restated in numbers, the shortcut that will not count named), re-brief with a different approach, or change model or job description (Performance management).
-4. An impossible target is a result: report `BLOCKED` with the evidence and best measured outcome.
+**Trigger:** A deliberately large target (`10x faster`, deleting half a subsystem without regressions, proving an invariant) or repeated checkpoints producing only marginal tweaks.
 
-Done-check: the floor passed this turn with real output; the report states baseline, result, and what was NOT preserved or proved.
-Cost: same loop, harder target.
+**Steps:**
+1. **Set a hard floor first:** exact verify command, measured baseline from a real run, and behavior-preservation check (tests, golden outputs, or differential check against the prior version). Without a testable floor, replace the vague target with a testable gate and say so.
+2. **Enforce real measurement:** For performance claims, state the bottleneck, verify what was actually timed, repeat runs, and report variance. For deletions, prove behavior preservation before and after. For invariant claims, write property/fuzz tests or produce a concrete counterexample.
+3. **Stop nibbling:** When consecutive checkpoints make negligible progress toward a large gap (e.g., under ~10% of the remaining gap twice in a row), stop incremental tweaks—restate quantitative acceptance criteria, name shortcuts that will be rejected, change approach, or escalate per `references/recovery.md`.
+4. **Honest impossibility:** If evidence shows the target cannot be met, report `BLOCKED` with the best measured result and why.
 
-## In-product feedback loops
+**Done-check:** Floor passed this turn with real output; report states baseline, new measurement, variance/limits, and anything not proved.
 
-Trigger: the software is interactive or stateful (game, UI, service with sessions, simulator) and external checks cannot see what a user sees.
+---
 
-Steps: have the agent build cheap, headless-runnable instrumentation into the product:
-- a feedback or "report a problem" hook that dumps state plus a replayable seed
-- deterministic replay seeds and a recorded input log
-- runtime state invariants (property tests over the real state machine)
-- a scripted or bot-driven session mode (see Agent playtesting)
-- an overlay or log of the numbers that matter (frame time, queue depth, economy balance)
-Keep the added code removable or flag-gated and note it in the diff report.
+## In-product feedback & playtesting
 
-Done-check: the acceptance check itself uses the loop (for example a headless replay of N seeded sessions with zero invariant violations). Instrumentation never run is a claim, not evidence.
-Cost: some instrumentation work.
+**Trigger:** Interactive or stateful software (UI, game, sessioned service, workflow, simulator) that can hide softlocks, degenerate strategies, out-of-bounds states, or UX regressions that unit tests miss.
 
-## Agent playtesting
+**Steps:**
+1. Build cheap, headless-runnable instrumentation (removable or flag-gated; call it out in the diff): deterministic replay seeds, recorded input logs, runtime state-invariant assertions, and a compact metric log (latency, frame time, queue depth, etc.).
+2. Define failure classes before running: crash, invariant violation, softlock (no progress across many steps), degenerate/dominant strategy, clipping/bounds error, or unreachable goal.
+3. Run a seeded batch (bot, scripted driver, or agent playing like a user). Record exact seed and steps for every finding—an unreproducible finding is only a suspicion.
+4. Fix, rerun the exact same seeds, and report before/after counts.
 
-Trigger: a game, UI, workflow, protocol or simulator exists and could hide degenerate strategies, softlocks, clipping, dead ends, unwinnable states or crashing inputs.
+**Done-check:** Seeded headless replay ran in the acceptance check with zero unaddressed invariant violations and real before/after counts.
 
-Steps:
-1. Build or reuse a headless driver (bot, scripted or seed-fuzzed inputs); when possible also have one agent play it like a user.
-2. Define a finding before running: crash, invariant violation, softlock (no progress for N steps), dominant strategy (one action wins in over X percent of seeded runs), clipping or out-of-bounds, unreachable goal.
-3. Run many seeds. Save each finding with its seed and exact steps. A finding without a replay is a suspicion.
-4. Fix, rerun the same seeds, show before and after counts.
-5. For high-risk balance or economy changes the playtest is the acceptance check; name it in the brief.
-
-Done-check: seed set ran with real output; every finding reproduced or dropped; counts, not adjectives.
-Cost: bots or one agent.
+---
 
 ## Overnight contract
 
-Trigger: the user is leaving, the work is long, or it outlives the session.
+**Trigger:** The user is leaving or work must continue unattended across sessions.
 
-Steps:
-1. Paste into GOAL.md `## Contract` and the cron prompt: "Continue autonomously until the acceptance criteria pass: <exact verify command and expected result>. Keep a decision log (`decision-log` skill: append-only TSV, one line per non-obvious decision with the reason). Do not stop for clarification unless truly blocked; if blocked, put the exact human action in operator-needed and move to another item. Respect the safety defaults. Report status on wake in at most 10 lines: what passed, what failed, what is blocked, the one decision I must make."
-2. Create or update ONE cron job per `goal-driver` "Beyond the session", carrying the user's model choices from the gate answer. Write the decision-log path in GOAL.md.
-3. Keep `## Wake report` (10 lines) at the top of GOAL.md current at every checkpoint, so it is right even if the run dies.
+**Steps:**
+1. Add to `GOAL.md` (`## Contract`) and the scheduled job prompt:
+   *"Continue autonomously until the acceptance criteria pass: `<exact verify command and expected result>`. Maintain an append-only `DECISIONS.tsv` file (columns: timestamp, decision, reason) for non-obvious choices. Do not stop for reversible decisions; if truly blocked, record the exact human action under `## Operator-needed` and move to the next independent item. Respect all safety defaults. Keep a `## Wake report` (<= 10 lines: passed, failed, blocked, one human decision needed) at the top of `GOAL.md`."*
+2. Configure ONE scheduled job per `goal-driver` ("Beyond the session"), carrying the gate's resolved model choices and the `DECISIONS.tsv` path.
+3. Update `## Wake report` at every checkpoint so status is accurate even if a run stops unexpectedly.
 
-Done-check: contract and wake report are in GOAL.md; cron job exists and its prompt names the verify command; production, credentials, live systems, money and irreversible actions are listed as operator-needed (overnight never authorizes them).
-Cost: a cron job plus a decision log.
+**Done-check:** Contract, wake report, and `DECISIONS.tsv` path are in `GOAL.md`; scheduled job names the verify command; all production/credential/irreversible actions remain in `## Operator-needed`.
 
-## Entropy swarm (slop swarm)
+---
 
-Trigger: design, architecture, UI, game systems, data models: the default approach is probably mediocre and one attempt locks in the shape. Only for genuinely parallel work worth the quota. If it costs more than three launches, ask the user once (your harness's question tool or a direct reply; selecting it at the gate counts as the ask) and record the answer.
+## Parallel prototypes
 
-Steps:
-1. Entropy prompt per candidate: "List the 10 most common approaches to this and ignore all of them. Build one rough, throwaway prototype as different as possible from the defaults and from the other candidates (you will be told what the others are named, not what they are)."
-2. Launch 3 to 5 candidates, each its own track (`TRACK new <name> --own <separate path>`) on `AUTHOR_MODEL`, spread across families when the user chose more than one. Cap 15 to 20 minutes each. Nothing is applied from these tracks.
-3. Score each against 3 to 6 gradeable criteria written before launch; candidates never see the rubric. Prefer a hidden check; a different-family `REVIEW_MODEL` may score by label, but you run anything it claims. (`patterns.md` "Arena" has the same scoring and grafting steps.)
-4. Pick a base, graft one or two things from the losers by hand, then build the real version as a normal track with the normal brief and acceptance check.
-5. Small tasks get one candidate plus the normal workflow.
+**Trigger:** Design, architecture, UI, or data-modeling problems with a wide design space where a single attempt would lock in an arbitrary default. Only use when the problem justifies the extra launches; ask the user once before launching more than three candidates.
 
-Done-check: the final artifact passes its acceptance check; the note names the base, the grafts and what was rejected.
-Cost: 3 to 5 throwaway launches.
+**Steps:**
+1. Write a grading rubric of 3–6 objective criteria before launch; candidates never see the rubric.
+2. Launch 3–5 throwaway candidates in separate tracks (`track.py new <name> --own <separate path>`) using `AUTHOR_MODEL` (spread across chosen families when available) with a short time cap (e.g., ~15–20 minutes). Prompt each to explore a distinct, non-obvious design rather than duplicating defaults. Nothing is applied directly from prototype tracks.
+3. Score every candidate against the rubric (prefer an automated/hidden check; a different-family `REVIEW_MODEL` may score by label, but verify any claim yourself). See `references/patterns.md` ("Arena").
+4. Pick one base, graft 1–2 strong ideas from other candidates by hand, drop the throwaway tracks (`--force`), and implement the real version on a normal verified track.
 
-# Tier 2: situational management tactics (trigger-only or user-invoked; not in the gate form)
+**Done-check:** Final artifact passes its acceptance check; report names the chosen base, grafted ideas, and why alternatives were rejected.
+
+---
 
 ## Named durable agents
 
-Trigger: the same role recurs (Verifier, Architect, Playtester, reviewer of money code) and re-briefing wastes quota.
+**Trigger:** A recurring specialized role (Verifier, Architect, Playtester, security reviewer) where re-briefing on every track wastes context and quota.
 
-Steps:
-1. Launch the role as a named, interactive agent on your runner (name `a-z 0-9 - _`, max 32 chars) so you can message it for later rounds (`references/adapters/`).
-2. Keep a role card in `.team/roster.md`: job (what it owns and never touches), model and effort, launch time, receipts reference, performance log. The roster is the memory: after a session restart your runner's addresses may change and old agents may no longer be attached to you, so relaunch from the roster and "read .team/roster.md and your log, continue".
-3. Keep each role single-purpose (a Verifier never edits product code; an Architect writes design notes) and say so in the brief.
-4. When answers degrade or it has lived across many tracks, relaunch from the role card (`RECEIPT` first, kill, relaunch).
+**Steps:**
+1. Launch the role as a named interactive agent (`a-z 0-9 - _`, max 32 chars) via your runner (`references/adapters/`).
+2. Maintain a role card in `.team/roster.md` (scope, non-goals, model/effort, receipts, notes). After a session restart, relaunch from `.team/roster.md` rather than assuming old runner addresses still work.
+3. Keep each role single-purpose (e.g., a Verifier never edits product code) and relaunch cleanly (`receipt.py`, stop, restart) if output quality degrades over many tracks.
 
-Done-check: roster block is current and every live named terminal is listed in GOAL.md `Running`.
-Cost: one long-lived terminal per role.
-
-## Performance management
-
-Trigger: an honest 1:1 is wanted (agent stuck or underperforming); a track ends; the same failure class occurs twice with one agent.
-
-Steps:
-1. 1:1 (cheap): message the agent: "In 5 lines, no code: what is blocking you, what in my brief was unclear or wrong, what would you change about how I am using you. Be honest." The reply is input; verify its factual claims.
-2. Review, appended to its roster block or the track's `result.md` companion: expected vs delivered (graded by the hidden check or acceptance command, not its own report), time vs cap, nudges, refusals, verdict keep / rescope / replace.
-3. Scope or fire, after any verdict but keep, exactly one: (a) Scope: shrink the brief to one file or function, one acceptance command, one time cap and the exact failure; allow one round. (b) Fire: `RECEIPT`, stop the agent, relaunch the piece on a different chosen model (or higher effort) or a different job description; record why.
-4. No third round of generic feedback with the same brief on the same agent. If both options fail, bring the user what was tried, the exact failure and your best guess.
-
-Done-check: verdict recorded; the scoped round or replacement was verified by the acceptance command.
-Cost: one short message per agent.
-
-## Calm rage dial
-
-Trigger: the agent hedges, delivers the minimum, or stops at "works on my example".
-
-Steps (lowest level that works; record it in the brief):
-- 0 Normal brief.
-- 1 Raise the bar: state the ambition in numbers; say what a mediocre result looks like and that it will be rejected.
-- 2 Calm rage: high clarity, no heat, no insults. "This will be judged by <hidden check>. The previous attempt failed at <exact failure>. A result that only <named shortcut> is rejected. Stay on it until the acceptance check passes and show the output."
-- 3 Re-brief or replace (Performance management).
-
-Done-check: result.md carries real command output at every level. Intensity never replaces a real run and never licenses unsafe actions or weakening a test.
-Cost: none.
+**Done-check:** `.team/roster.md` is current and every live durable agent is listed in `GOAL.md` under `## Running`.

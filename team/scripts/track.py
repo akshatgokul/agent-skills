@@ -16,8 +16,13 @@ never changed; only `apply` edits files in the main folder, and it is all or not
 Two things can't be brought back by `apply`: gitignored files, and work inside a submodule or
 other nested repository. The second kind is reported by check, and stops apply and drop.
 
-`apply` refuses unless `verify` passed on the track's current files (any later edit invalidates it).
-Use --unverified only when no automated check applies.
+`apply` refuses unless `verify` passed on the track's current files without modifying them during
+verification (any later edit or mutation during verify invalidates the stamp). Use --unverified
+only when no automated check applies.
+
+Guarantees & limits: `verify` proves the command exited 0 against an unchanged non-ignored worktree
+tree; it cannot prove the command itself is a strong acceptance check. Git worktrees and `--own`
+are coordination and integration boundaries, not a process or security sandbox.
 """
 import argparse
 import fnmatch
@@ -29,6 +34,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 IDENTITY = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
@@ -87,8 +93,11 @@ def load(root, name):
 
 def save(root, name, state):
     tmp = root / ".team" / f"{name}.json.tmp"
-    tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
-    os.replace(tmp, state_file(root, name))  # a crash leaves the old file or the new one, never half
+    try:
+        tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        os.replace(tmp, state_file(root, name))  # a crash leaves the old file or the new one, never half
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def worktree(root, name):
@@ -292,7 +301,7 @@ def cmd_apply(root, a):
     if outside and not a.allow_outside:
         fail("changed files outside --own: " + ", ".join(outside) + "\nNothing applied. Read them, then use --allow-outside if they belong.")
     if state.get("verified_tree") != tree and not a.unverified:
-        fail(f"{a.name} has not passed verification on its current files.\n"
+        fail(f"{a.name} has not passed verification on its current files. No files in the main folder were changed.\n"
              f"Run `track.py verify {a.name} -- <acceptance command>` first, or use --unverified if no automated check applies.")
     since = state["applied"] or state["base"]  # after a fix round, bring over only what is new
     skip = [f":(exclude,top,literal){p}" for p in nested]
@@ -316,20 +325,44 @@ def cmd_apply(root, a):
 def cmd_verify(root, a):
     state = load(root, a.name)
     folder = usable(root, a.name)
+    before = tree_of(folder)
     try:
         r = subprocess.run(a.command, cwd=folder)
     except OSError as e:
-        fail(f"could not run {a.command[0]}: {e}")
-    tree = tree_of(folder)
-    if r.returncode == 0:
-        state["verified_tree"], state["verified_cmd"] = tree, " ".join(a.command)
+        state["verified_tree"], state["verified_at"] = None, None
         save(root, a.name, state)
-        print(f"verified {a.name} ({tree[:12]})")
-        return 0
-    state["verified_tree"] = None
+        fail(f"could not run {a.command[0]}: {e}. Main repository and track files were not modified; "
+             "check that the command exists on PATH and rerun `track.py verify`.")
+    except KeyboardInterrupt:
+        state["verified_tree"], state["verified_at"] = None, None
+        save(root, a.name, state)
+        print(f"verification interrupted for {a.name}; stamp cleared (main repository unchanged).", file=sys.stderr)
+        return 130
+    after = tree_of(folder)
+    if r.returncode != 0:
+        state["verified_tree"], state["verified_at"] = None, None
+        save(root, a.name, state)
+        print(f"verification failed for {a.name}: exit code {r.returncode} (main repository unchanged; "
+              f"track files remain in {folder}).", file=sys.stderr)
+        return r.returncode
+    if after != before:
+        state["verified_tree"], state["verified_at"] = None, None
+        save(root, a.name, state)
+        mutated = [p for p, _ in changes(root, before, after)]
+        shown = ", ".join(mutated[:10]) + (f" (+{len(mutated) - 10} more)" if len(mutated) > 10 else "")
+        print(
+            f"verification rejected for {a.name}: files were modified during verification ({shown or 'tree changed'}). "
+            f"Main repository was not changed and track files remain in {folder}. "
+            f"Inspect/revert or gitignore generated files, then rerun `track.py verify {a.name} -- ...`.",
+            file=sys.stderr,
+        )
+        return 1
+    state["verified_tree"] = after
+    state["verified_cmd"] = " ".join(a.command)
+    state["verified_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     save(root, a.name, state)
-    print(f"verification failed for {a.name}: exit code {r.returncode}", file=sys.stderr)
-    return r.returncode
+    print(f"verified {a.name} ({after[:12]})")
+    return 0
 
 
 def remove_folder(path):
@@ -378,7 +411,12 @@ def cmd_ls(root, a):
             print(f"{name}  BROKEN: {why}  {path}")
             continue
         result = "result ready" if (path / ".team" / "result.md").exists() else "no result yet"
-        print(f"{name}  {state['kind']}  {result}{', applied' if state['applied'] else ''}{', verified' if state.get('verified_tree') else ''}  {path}")
+        vstamp = state.get("verified_tree")
+        if vstamp:
+            vtext = ", verified" if tree_of(path) == vstamp else ", verify stale"
+        else:
+            vtext = ""
+        print(f"{name}  {state['kind']}  {result}{', applied' if state['applied'] else ''}{vtext}  {path}")
     if not tracks:
         print("no tracks")
 

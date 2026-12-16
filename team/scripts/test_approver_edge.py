@@ -7,8 +7,8 @@ import approver as A
 ROOT = r"C:\Users\alice\AppData\Local\Temp\bench\.team\w1"
 
 
-def ok(cmd):
-    return A.validate(cmd, ROOT)[0]
+def ok(cmd, allow_exec=False):
+    return A.validate(cmd, ROOT, allow_exec=allow_exec)[0]
 
 
 class DotRuns(unittest.TestCase):
@@ -22,11 +22,13 @@ class DotRuns(unittest.TestCase):
             self.assertFalse(ok(c), c)
 
     def test_python_ellipsis_still_ok_but_not_as_path(self):
-        self.assertTrue(ok('python -c "print([1, 2, ...])"'))
-        self.assertTrue(ok('python -c "x = ...; print(x)"'))
-        self.assertFalse(ok("python -c \"open('..\\x')\""))
-        self.assertFalse(ok("python -c \"print('.../x')\""))
-        self.assertFalse(ok('python -c "print(1 .. 2)"'))
+        # python -c requires allow_exec=True; even with allow_exec=True, dot-runs touching paths stay denied.
+        self.assertFalse(ok('python -c "print([1, 2, ...])"', allow_exec=False))
+        self.assertTrue(ok('python -c "print([1, 2, ...])"', allow_exec=True))
+        self.assertTrue(ok('python -c "x = ...; print(x)"', allow_exec=True))
+        self.assertFalse(ok("python -c \"open('..\\x')\"", allow_exec=True))
+        self.assertFalse(ok("python -c \"print('.../x')\"", allow_exec=True))
+        self.assertFalse(ok('python -c "print(1 .. 2)"', allow_exec=True))
 
 
 class QuotedPaths(unittest.TestCase):

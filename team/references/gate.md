@@ -1,40 +1,31 @@
-# Gate: user picks models (and, optionally, forced modes) before work starts
+# Model Gate (canonical rules)
 
-Used by `team` (always) and `goal-driver` (every `/goal`). The gate is ONE question round (your harness's question/clarify tool, or a direct reply that waits for the answer) with at most two questions. It is the first tool call, unless the Skip Rule applies.
+Single source of truth for model selection across `goal-driver` and `team`. Supports simple single-model work, saved presets, and explicit multi-model setups within one flow. Optional modes are **not** asked at the gate—they stay off unless triggered or invoked by name (`optional-modes.md`).
 
-## Questions
+## Solo fast path (`goal-driver` without delegation)
 
-1. Model roles (open-ended text, because ids are free-form). Ask for:
-   - `AUTHOR_MODEL` (+ size/effort if they care)
-   - `REVIEW_MODEL` (suggest a different family from the author)
-   - `JUDGE_MODEL`, only when the work is a `/goal` loop (suggest a different family from the author)
-   - `OVERFLOW_MODEL` (optional; never a judge or reviewer unless they say so)
-   - `never-judge` models (optional)
-   - anything else about the split (parallel workers, thinking budget, which models get which pieces)
-2. Modes to force ON from turn 1 (multi-select, 4 choices; with a plain reply, ask for a comma-separated list): Reframe / Ambitious gated goal / Overnight contract / Entropy swarm (costs several launches). A form tool may add an "Other" row: "default" or an empty selection means every mode applies by its own trigger only. If the form needs an answer, the user types `default`. Any mode name typed in "Other" (for example "Agent playtesting", "Calm rage dial") is forced on too.
+When `goal-driver` runs single-agent (no `team` delegation and no external judge loop yet) and no saved model preference exists, do **not** block turn 1 asking for multi-model roles. Use the current session's model (`author=current`) and trigger the gate below only if/when `team` delegation or a separate judge loop is needed.
 
-The remaining modes (Named durable agents, Performance management, Calm rage dial, In-product feedback loops, Agent playtesting) are NOT in the form. They apply when their trigger is true, or when the user names them at any time. A mode turned on mid-task is added to `modes:`.
+## Resolution order
 
-## Answer line
+Resolve model choices in this exact order:
 
-Record in task tracking and as the first line of GOAL.md:
+1. **Saved models (precedence order):**
+   1. `GOAL.md` (`user-chosen-models:` line, if present)
+   2. Earlier answer in the current session
+   3. `~/.agent-skills/models.md` (created by `install.py --init-models` or by hand)
+   Inherit the first match and announce it in one line (e.g., `Using saved models from ~/.agent-skills/models.md: author=..., review=... (say "change models" to override)`). If a needed role (such as `review`) is missing when `team` runs, ask only for that role.
+2. **Ask once (when multi-agent or cross-family review is needed):** Ask **one** short question for `author` (and `review` if cross-family review is desired). Mention that `judge`, `overflow`, and `never-judge` are optional extras they can include if relevant. Accept `"use current model"`, `"you pick"`, `"default"`, `"same as last GOAL.md"`, a preset path, or no preference as valid answers.
+3. **Non-blocking default:** When the user chooses default / `"you pick"` / `"use current model"`:
+   - `author`: the current session's model (record `author=current` if the harness does not expose its own exact model id—never guess an id).
+   - `review` / `judge`: if the user explicitly authorises external CLIs and another family is installed, pick the cheapest available model from a **different** family listed by the installed CLI itself (never invent model ids from memory). Otherwise—or if only one family is available—use the current model/family and state plainly that review is not cross-family. Never start additional paid services/CLIs silently without authorisation.
+4. **Unattended / headless runs:** If no human can answer (scheduled/cron/headless run), apply saved models if present or the safe default (`author=current`), log it under `## Operator-needed` in `GOAL.md`, and continue.
+5. **Announce & record:** State the resolved models in one line. Keep the fixed format:
+   `user-chosen-models: author=..., judge=..., review=..., overflow=..., never-judge=..., modes: default`
+   Hold the resolved line until `GOAL.md` is created in Start (write it as line 1); if `GOAL.md` already exists, update line 1 directly.
 
-`user-chosen-models: author=..., judge=..., review=..., overflow=..., never-judge=..., modes: ...`
+## Invariants
 
-Selected modes are on for the whole task. The user's answer overrides every default in both skills.
-
-## Skip Rule (fixes the double gate)
-
-Do NOT ask again when any of these is true (in precedence order):
-1. `GOAL.md` already has a `user-chosen-models:` line (written by `goal-driver`), or
-2. the user already answered the gate earlier in this session, or
-3. `~/.agent-skills/models.md` exists and contains a `user-chosen-models:` line (created by the user via `install.py --init-models` or by hand).
-
-Inherit those exact choices and say so in one line (e.g. `"Using saved models from ~/.agent-skills/models.md: author=..., review=... (say 'change models' to override)"`). Ask only for a role the current job needs and the line lacks (typical: `REVIEW_MODEL` missing). A cron or unattended run cannot ask: it uses the GOAL.md line (or `~/.agent-skills/models.md`), and a missing role goes to operator-needed.
-
-## No silent invention; repeat-task shortcuts
-
-- Never choose a model for the user. "You pick" or silence is not an answer: ask once more, then say a choice is needed. There is no built-in list.
-- "Same as last GOAL.md": read the `user-chosen-models:` line from the most recent GOAL.md in the project (or the path the user names), show it back in one line, then proceed. The user's phrase is the consent; do not edit the line.
-- "Use my saved preset": read `~/.agent-skills/models.md` (or the user-managed preset file the user names — a single `user-chosen-models:` line in a plain text note). If it does not exist, say so and ask normally. Never create or edit `~/.agent-skills/models.md` or any preset file unless the user explicitly asks to save their choices (or runs `install.py --init-models`).
-- If a chosen model id is not in the CLI's own listing (preflight says which command), tell the user; never substitute.
+- **Never invent or silently substitute a model:** Valid ids for spawned CLIs come from the user's answer and the CLI's own listing (`preflight.py` notes how to list them). If a configured model id is unlisted or rejected, stop and tell the user rather than substituting another model.
+- **`never-judge` is absolute:** A model listed in `never-judge` is never used as judge, grader, or reviewer—not even as a fallback.
+- **No unasked preset writes:** Never create or edit `~/.agent-skills/models.md` unless the user explicitly asks to save their choices (or runs `install.py --init-models`).

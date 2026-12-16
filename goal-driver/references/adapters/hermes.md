@@ -30,7 +30,7 @@ Start long jobs in the background with output to a log and `notify_on_complete`;
 
 ## Beyond the session: cron
 
-Work that must continue after the chat ends or waits hours or days: ONE `cronjob_manage` job (continuity=true, workdir=project, skills=[goal-driver, team]) with a self-contained prompt: read GOAL.md, collect finished results, do the next item, update GOAL.md, commit, report in 5 lines. Interval about 2x the longest normal step (slower while waiting on a human); record the reason in the prompt. Update the existing job rather than add a second; pause it at the stop condition. A cron run cannot ask questions: use operator-needed. Overnight runs carry the Overnight contract text and the gate's model choices; never choose models yourself.
+Work that must continue after the chat ends or waits hours or days: ONE `cronjob_manage` job (continuity=true, workdir=project, skills=[goal-driver, team]) with a self-contained prompt: read GOAL.md, collect finished results, do the next item, update GOAL.md, commit only if authorised by `GOAL.md`, report in 5 lines. Choose an interval long enough that runs do not overlap (e.g., roughly ~2x the longest normal step, slower while waiting on a human) and record the reason in the prompt. Update the existing job rather than add a second; pause it at the stop condition. A cron run cannot ask questions: use operator-needed. Overnight runs carry the Overnight contract text and the gate's model choices; never choose models yourself.
 
 ## Herdr users
 

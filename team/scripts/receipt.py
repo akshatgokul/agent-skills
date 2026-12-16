@@ -11,11 +11,37 @@ produced which change, and to spot a silent fallback (the model you asked for mu
 Exit 1 if hc has no such terminal or returns unreadable output; exit 2 on bad usage, or when neither --tool nor hc is available.
 """
 import json
+import re
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+SECRET_FLAG = re.compile(r"^--?(?:api[-_]?key|token|auth[-_]?token|secret|password|passwd|bearer)$", re.I)
+SECRET_KV = re.compile(r"^((?:--?)?(?:[a-z0-9_-]*(?:api[-_]?key|token|secret|password|passwd))=)(.+)$", re.I)
+
+
+def sanitize_argv(argvs):
+    """Redact likely secret flag values before persisting argv to receipts.jsonl."""
+    out = []
+    redact_next = False
+    for a in argvs:
+        s = str(a)
+        if redact_next:
+            out.append("[REDACTED]")
+            redact_next = False
+            continue
+        if SECRET_FLAG.match(s):
+            out.append(s)
+            redact_next = True
+            continue
+        m = SECRET_KV.match(s)
+        if m:
+            out.append(m.group(1) + "[REDACTED]")
+            continue
+        out.append(s)
+    return out
 
 
 def flag(argvs, *names):
@@ -42,7 +68,7 @@ def build_record(d, argvs, note=""):
         "state": d.get("state"),
         "reason": d.get("reason"),
         "note": note,
-        "argv": argvs,
+        "argv": sanitize_argv(argvs),
         "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }
 
@@ -86,7 +112,11 @@ def hc_record(name, note):
     exe = shutil.which("hc") or shutil.which("hc.exe")
     if not exe:
         return None, 2, "hc was not found on PATH: pass --tool/--model (and --seconds/--state) to log without it"
-    r = subprocess.run([exe, "get", name, "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        r = subprocess.run([exe, "get", name, "--json"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, 1, f"hc get {name!r} failed ({exc}); log manually with --tool/--model instead"
     try:
         d = json.loads(r.stdout)
     except ValueError:
@@ -119,6 +149,7 @@ def main(argv):
     out.mkdir(exist_ok=True)
     with open(out / "receipts.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(rec) + "\n")
+        f.flush()
     print(json.dumps({k: rec[k] for k in ("name", "tool", "model", "effort", "mode", "seconds", "state")}))
     return 0
 

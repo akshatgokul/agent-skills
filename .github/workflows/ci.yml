@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.10", "3.13"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Compile check Python scripts
+        run: python -m py_compile install.py team/scripts/*.py evals/behavioral/run_fixtures.py
+
+      - name: Run offline unittest suite
+        run: python -W ignore -m unittest discover -s team/scripts -p "test_*.py" -v
+
+      - name: Install and uninstall smoke test
+        shell: python
+        run: |
+          import subprocess, sys, tempfile
+          from pathlib import Path
+          with tempfile.TemporaryDirectory() as tmp:
+              target = Path(tmp) / "skills"
+              subprocess.run(
+                  [sys.executable, "install.py", "--target", str(target), "--no-preflight"],
+                  check=True,
+              )
+              assert (target / "goal-driver" / "SKILL.md").is_file()
+              assert (target / "team" / "SKILL.md").is_file()
+              subprocess.run(
+                  [sys.executable, "install.py", "--target", str(target), "--uninstall"],
+                  check=True,
+              )
+              assert not (target / "goal-driver").exists()
+              assert not (target / "team").exists()
+              print("Install/uninstall smoke test passed.")

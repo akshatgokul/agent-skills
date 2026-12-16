@@ -41,6 +41,9 @@ def label(n):
     return LABEL.get(n, n)
 
 
+STALE_FILE_MINUTES = 60
+
+
 def read_live():
     """-> (data dict, source). source is "unconfigured" when neither TEAM_QUOTA_CMD nor TEAM_QUOTA_FILE is set."""
     cmd, path = os.environ.get("TEAM_QUOTA_CMD"), os.environ.get("TEAM_QUOTA_FILE")
@@ -61,17 +64,24 @@ def read_live():
         try:
             d = json.loads(Path(path).read_text(encoding="utf-8"))
             if isinstance(d, dict):
-                age = (time.time() - Path(path).stat().st_mtime) / 60
-                return d, f"file ({age:.0f} min old)"
+                age = max(0.0, (time.time() - Path(path).stat().st_mtime) / 60)
+                stale = ", STALE" if age >= STALE_FILE_MINUTES else ""
+                return d, f"file ({age:.0f} min old{stale})"
         except (OSError, ValueError):
             pass
         return {}, "TEAM_QUOTA_FILE unreadable"
     return {}, "unconfigured"
 
 
+def _num(val, default=0):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return default
+    return val
+
+
 def status(win):
     """-> (label, pct, mins_to_reset) for one window dict."""
-    pct = win.get("pct", 0)
+    pct = _num(win.get("pct"), 0)
     if win.get("limited") or pct >= 100:
         s = "OUT"
     elif pct >= 90:
@@ -80,7 +90,8 @@ def status(win):
         s = "TIGHT"
     else:
         s = "OK"
-    mins = max(0, (win.get("resetsAt", 0) - time.time() * 1000) / 60000) if win.get("resetsAt") else None
+    resets = _num(win.get("resetsAt"), None)
+    mins = max(0, (resets - time.time() * 1000) / 60000) if resets else None
     return s, pct, mins
 
 
@@ -88,21 +99,28 @@ RANK = {"OK": 0, "TIGHT": 1, "AVOID": 2, "OUT": 3}
 
 
 def summarize(data):
+    if not isinstance(data, dict):
+        data = {}
     res = {}
     for n in list(NAMES) + [k for k in data if k not in NAMES]:
         d = data.get(n)
-        if not d:
-            res[n] = {"status": "UNKNOWN"}
+        if not isinstance(d, dict):
+            res[n] = {"status": "UNKNOWN", "note": "malformed entry" if d is not None else None}
             continue
-        wins = {w["id"]: w for w in d.get("windows", [])}
+        raw_wins = d.get("windows", [])
+        if not isinstance(raw_wins, list):
+            res[n] = {"status": "UNKNOWN", "note": "malformed windows list"}
+            continue
+        wins = {str(w["id"]): w for w in raw_wins if isinstance(w, dict) and w.get("id") is not None}
         sts = {k: status(w) for k, w in wins.items()}
         worst = max((v[0] for v in sts.values()), key=lambda x: RANK[x], default="UNKNOWN")
         pace = None
         w5 = wins.get("5h")
-        if w5 and w5.get("resetsAt") and w5.get("pct", 0) > 0:
-            elapsed = 1 - max(0, (w5["resetsAt"] - time.time() * 1000)) / (5 * 3600 * 1000)
-            if elapsed > 0.05 and w5["pct"] > elapsed * 100 + 15:
-                pace = f"burning fast ({w5['pct']}% used at {elapsed * 100:.0f}% of the window)"
+        if w5 and _num(w5.get("resetsAt"), None) and _num(w5.get("pct"), 0) > 0:
+            elapsed = 1 - max(0, (_num(w5["resetsAt"]) - time.time() * 1000)) / (5 * 3600 * 1000)
+            pct5 = _num(w5["pct"])
+            if elapsed > 0.05 and pct5 > elapsed * 100 + 15:
+                pace = f"burning fast ({pct5}% used at {elapsed * 100:.0f}% of the window)"
         res[n] = {"status": worst, "windows": {k: {"status": v[0], "pct": v[1], "reset_min": None if v[2] is None else round(v[2])}
                                                for k, v in sts.items()}, "pace": pace, "note": d.get("error") or d.get("note")}
     return res
@@ -190,8 +208,11 @@ def main():
             print("quota: not configured (set TEAM_QUOTA_CMD to enable live quota checks)")
         return 0
     res = summarize(data)
+    adv = advice(res)
+    if "STALE" in src:
+        adv.insert(0, f"Quota file is stale ({src}); refresh TEAM_QUOTA_FILE before relying on headroom.")
     if as_json:
-        print(json.dumps({"source": src, "tools": res, "advice": advice(res)}, indent=1))
+        print(json.dumps({"source": src, "tools": res, "advice": adv}, indent=1))
         return 0
     print(f"quota ({src})")
     for n in res:
@@ -202,7 +223,7 @@ def main():
         ws = "  ".join(f"{k} {v['pct']}%" + (f" resets {v['reset_min']}m" if v["reset_min"] is not None else "")
                        for k, v in r["windows"].items())
         print(f"  {label(n):14} {r['status']:6} {ws}" + (f"  [{r['pace']}]" if r["pace"] else ""))
-    for l in advice(res):
+    for l in adv:
         print("-> " + l)
     return 0
 

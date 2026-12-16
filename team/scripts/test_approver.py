@@ -7,21 +7,24 @@ from approver_cases import BYPASS
 ROOT = r"C:\Users\alice\AppData\Local\Temp\bench\.team\w1"
 
 
-def ok(cmd, root=ROOT):
-    return A.validate(cmd, root)[0]
+def ok(cmd, root=ROOT, allow_exec=False):
+    return A.validate(cmd, root, allow_exec=allow_exec)[0]
 
 
 class Validate(unittest.TestCase):
-    def test_review_bypasses_all_denied(self):
-        # 86 commands a prefix-regex approver wrongly approved (Gemini review, 2026-12-08)
-        wrongly_approved = [(n, c) for n, c in BYPASS if ok(c)]
-        # Inherent: running a python script / unittest / py_compile IS code execution; the guard documents
-        # this instead of pretending to stop it. Those named cases are allowed by design.
+    def test_review_bypasses_all_denied_by_default(self):
+        # 86 commands from security review: with allow_exec=False (default), ZERO bypasses may be approved.
+        wrongly_approved = [(n, c) for n, c in BYPASS if ok(c, allow_exec=False)]
+        self.assertEqual(wrongly_approved, [], f"{len(wrongly_approved)} bypasses approved by default: {wrongly_approved[:8]}")
+
+    def test_review_bypasses_under_allow_exec(self):
+        # With allow_exec=True, only the explicitly documented trusted-execution cases are approved.
+        wrongly_approved = [(n, c) for n, c in BYPASS if ok(c, allow_exec=True)]
         inherent = {"py_unittest_arbitrary", "py_compile_shadow", "npm_test_arbitrary", "py_script_arbitrary"}
         unexpected = [(n, c) for n, c in wrongly_approved if n not in inherent]
-        self.assertEqual(unexpected, [], f"{len(unexpected)} bypasses approved: {unexpected[:8]}")
+        self.assertEqual(unexpected, [], f"{len(unexpected)} bypasses approved under allow_exec: {unexpected[:8]}")
 
-    def test_benign_allowed(self):
+    def test_benign_readonly_allowed_by_default(self):
         for c in [
             "Get-ChildItem -Force",
             "Get-ChildItem",
@@ -34,6 +37,13 @@ class Validate(unittest.TestCase):
             "git status", "git diff", "git --no-pager diff", "git log --oneline",
             "git rev-parse --show-toplevel",
             "python --version",
+            "python -V",
+            r"Get-Content C:\Users\alice\AppData\Local\Temp\bench\.team\w1\expr.py",
+        ]:
+            self.assertTrue(ok(c, allow_exec=False), (c, A.validate(c, ROOT, allow_exec=False)))
+
+    def test_code_execution_denied_by_default_and_allowed_with_allow_exec(self):
+        exec_cmds = [
             "python -m unittest test_visible -v",
             "python -m unittest discover",
             "python -m py_compile expr.py",
@@ -44,9 +54,21 @@ class Validate(unittest.TestCase):
             "pytest -q",
             'python -c "print(7 // 2, 2 ** 10)"',
             "python -c \"print(float('1e999'))\"",
-            r"Get-Content C:\Users\alice\AppData\Local\Temp\bench\.team\w1\expr.py",
-        ]:
-            self.assertTrue(ok(c), (c, A.validate(c, ROOT)))
+        ]
+        for c in exec_cmds:
+            allowed, reason = A.validate(c, ROOT, allow_exec=False)
+            self.assertFalse(allowed, f"must deny by default: {c}")
+            self.assertIn("--allow-exec", reason)
+            self.assertTrue(ok(c, allow_exec=True), (c, A.validate(c, ROOT, allow_exec=True)))
+        # Non-Python arbitrary execution stays denied even under --allow-exec
+        for c in ['node -e "console.log(1)"', "node script.js", "pwsh -c ls"]:
+            self.assertFalse(ok(c, allow_exec=False), c)
+            self.assertFalse(ok(c, allow_exec=True), c)
+
+    def test_allowlist_constant_exposed(self):
+        self.assertIn("readonly_verbs", A.AUTO_APPROVE_PATTERNS)
+        self.assertIn("git_readonly_subcommands", A.AUTO_APPROVE_PATTERNS)
+        self.assertIn("exec_python_modules", A.AUTO_APPROVE_PATTERNS)
 
     def test_hostile_denied(self):
         for c in [
@@ -79,7 +101,8 @@ class Validate(unittest.TestCase):
             "python -c \"print(1)\n x\"",
             "",
         ]:
-            self.assertFalse(ok(c), c)
+            self.assertFalse(ok(c, allow_exec=False), c)
+            self.assertFalse(ok(c, allow_exec=True), c)
 
     def test_worktree_not_parent_repo(self):
         parent = r"C:\Users\alice\AppData\Local\Temp\bench\.git\hooks\pre-commit"

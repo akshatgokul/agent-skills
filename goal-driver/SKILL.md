@@ -1,111 +1,79 @@
 ---
 name: goal-driver
-description: "Use when given a long or multi-step task or a /goal. Drives it to verified done. User picks models first."
+description: >
+  Drives a long-running coding goal to a verified finish using a GOAL.md
+  contract (outcome, verify command, backlog, stop conditions). Use for
+  /goal, overnight or unattended runs, or tasks with 5+ steps that must
+  survive interruptions or restarts. Not for single edits, quick fixes,
+  questions, or tasks finishable in one sitting.
 ---
 
 # Goal driver: disciplined long-running work
 
-Trigger: the user states a goal (Hermes: `/goal <text>`) or any task of more than a few steps. Covers contract, plan, execution, delegation, verification and a final report a reviewer or judge loop can accept. Works in any harness on Windows, macOS or Linux; harness mechanics live in `references/adapters/` (Hermes: `/goal` loop, judge, cron).
+Drives multi-step tasks from contract to verified completion across any harness on Windows, macOS, and Linux. `team` must be installed beside this skill (`../team/`, written `<team>` below; scripts run as `python <team>/scripts/<name>.py`).
 
-Paths: `team` is a sibling skill that sits alongside `goal-driver`: `../team/` relative to this `goal-driver/` folder, or `<skills-dir>/team/` from a project repo. `<team>` is that folder, and every `team/...` path in this file (`team/SKILL.md`, `team/references/...`) means `<team>/...`, never a path relative to your current directory. Scripts run as `python <team>/scripts/<name>.py`. If `<team>` is missing, install it next to this skill first (repo README, "Installation"). `QUOTA` = `python <team>/scripts/quota.py` (optional; exits 0 with "not configured" when no quota source is set). Own files: `references/goal-template.md`, `references/handover-and-shutdown.md`.
+| If… | Read |
+|---|---|
+| delegating to `team` or running a judge loop | `../team/references/gate.md` |
+| `TEAM_QUOTA_CMD` or `TEAM_QUOTA_FILE` is set | `../team/references/quota.md` |
+| writing `GOAL.md` | `references/goal-template.md` |
+| session grows long or outputs are large | `references/context.md` |
+| work splits into parallel or high-risk tracks | `../team/SKILL.md` |
+| using an optional mode (Reframe, Overnight, etc.) | `../team/references/optional-modes.md` |
+| writing a handover or stopping processes | `references/handover-and-shutdown.md` |
+| running inside Hermes (`/goal` loop, cron) | `references/adapters/hermes.md` |
 
-Canonical rules: `team/SKILL.md` (Quota rules, Workflow), modes `team/references/optional-modes.md`, gate `team/references/gate.md`.
+## Model Gate & solo fast path
 
-## Gate: the user picks models before work starts
-
-Roles: `AUTHOR_MODEL`, `REVIEW_MODEL`, `JUDGE_MODEL` (judges the loop, if there is one), `OVERFLOW_MODEL` (optional backup), `never-judge`. No model is chosen automatically: scripts detect installed CLIs and (optionally) quota; the user picks models.
-
-The FIRST action after loading this skill is to ask the user (your harness's question/clarify tool, or a direct reply that waits for the answer), unless the Skip Rule applies. At most two questions:
-1. Model roles: `AUTHOR_MODEL`, `JUDGE_MODEL` (a different family from the author), `REVIEW_MODEL`, optional `OVERFLOW_MODEL` and `never-judge`, plus extras (thinking budget, parallel workers).
-2. Modes to force on from turn 1 (multi-select): Reframe / Ambitious gated goal / Overnight contract / Entropy swarm. Nothing selected = default: every mode still applies by its own trigger.
-
-**Skip Rule:** if `user-chosen-models:` is already in GOAL.md, was answered this session, or is saved in `~/.agent-skills/models.md` (created via `install.py --init-models` or by hand), inherit it (in that precedence order), show it back in one line (noting they can say "change models" to override), and do not ask again (`team` obeys the same rule). The user may also answer "same as last GOAL.md" or name a preset file; read the line, show it back in one line, proceed. Never invent a model and never create or edit `~/.agent-skills/models.md` unasked; "you pick" or silence is not an answer: ask once more, then say a choice is needed. Nothing else happens until the gate is settled.
-
-Record in GOAL.md line 1: `user-chosen-models: author=..., judge=..., review=..., overflow=..., never-judge=..., modes: ...`. The answer overrides every default here.
-
-RULE: a `never-judge` model is never a judge, verdict-giver, grader or reviewer, not even as a fallback. If a config, fallback chain or brief routes a judge to one, fix or flag it.
-
-## How the loop works
-
-- With a judge loop (Hermes `/goal`, see `references/adapters/hermes.md`), a small judge model reads your final message after EVERY turn and answers done, continue, blocked or wait. Without one, you are your own loop: after each verified chunk, start the next backlog item in the same session; the user's next message is the only external check.
-- A judge cannot run anything: "done" is accepted only when your final message shows the proof (section 6). Prefer deterministic gates (a test command, an exit code) over opinion.
+- **Solo fast path:** For single-agent work with no `team` delegation and no external judge loop, do **not** block turn 1 asking for multi-model roles—use the current session's model (`author=current`) unless saved models already exist.
+- **When delegation or a judge loop is needed:** Follow `../team/references/gate.md` (precedence: `GOAL.md` -> current session -> `~/.agent-skills/models.md`; otherwise one short question with non-blocking defaults). Optional modes are never asked at the gate.
+- **Ordering:** Keep the resolved `user-chosen-models: ...` line in memory and write it as **line 1** when Start creates `GOAL.md` (if `GOAL.md` already exists, update line 1 directly).
+- **`never-judge` rule:** Never assign a `never-judge` model as judge, grader, or reviewer, even as a fallback.
 
 ## 1. Start (turn 1): contract before code
 
-Write `GOAL.md` in the project root (non-project tasks: `~/notes/goal-<slug>.md`; template `references/goal-template.md`): outcome (single end state); verify (exact command or artifact; replace untestable wording like "10x better" with a testable gate and say so, see Ambitious gated goal); constraints and boundaries; stop-when (what needs the human); backlog (ordered checkboxes, each with its own done-check) and an operator-needed section.
+Create `GOAL.md` in the project root (for non-project tasks, a writable notes path; see `references/goal-template.md`) with: `outcome` (single end state), `verify` (exact command or observable artifact—replace untestable wording with a testable gate and say so), `constraints`, `boundaries`, `stop when`, ordered `Backlog` checkboxes (each with a done-check), and `Operator-needed`. Write line 1 `user-chosen-models:` if resolved. Run the baseline verify command now and start backlog item 1 in the same turn.
 
-Write GOAL.md before any launch (a resumed session finds the backlog only there). Run the baseline (the verify command) now and do the first backlog item in the same turn. Vague goal or unfamiliar domain: Reframe before planning.
+## 2. Per-turn execution rules
 
-## 2. Each turn: do real work, then verify
+- **Do real work and verify:** Complete a verified chunk each turn. Verify by running the real command—never by re-reading a diff. `"It works"` is not evidence.
+- **Never weaken checks:** Never skip, weaken, or delete tests, loosen gates, or hardcode to a test. If a check itself is wrong, say so and fix it openly.
+- **Resume safely:** After an interrupted turn, inspect files, `git status`/`git log`, and running jobs before repeating an action.
+- **Keep `GOAL.md` current:** Tick finished items, log dead ends in one line, and keep context lean (`references/context.md`). Do not end a turn asking `"want me to continue?"` while doable backlog items remain.
+- **Commit policy:** Preserve user control over Git history. Leave changes uncommitted by default unless the user or `GOAL.md` explicitly authorises per-step checkpoint commits (if authorised, commit only with tests passing; pass throwaway `-c user.name=... -c user.email=...` if no git identity is configured). Never push or publish unless explicitly asked.
+- **Decide, don't ask:** Make reversible research, build, and implementation decisions autonomously. Ask (or log under `Operator-needed`) only for actions leaving the machine or hard to undo.
+- **Quota:** If configured, check `../team/references/quota.md` before turn work and launches; otherwise treat provider rate-limit errors as the signal.
 
-- Use the whole turn: a verified chunk, not a stub followed by "next I will...".
-- Verify with real runs on the real thing, not by re-reading your diff. "It works" is never evidence.
-- Never weaken, skip or delete a test, or loosen a gate, to make it pass; never hardcode to the test. If the check is wrong, say so and fix it openly.
-- After an interrupted turn, check the last action's effect (files, `git log`, processes) before repeating it.
-- Keep GOAL.md current each turn: tick items, log dead ends in one line, note the next step.
-- A turn that ends "want me to continue?" while a backlog item is doable without the human is a failure: pick the next item.
-- Commit each finished step with tests passing, one commit per step. Never push or publish unless asked; the project's own rules win. With no git identity configured, pass throwaway `-c user.name=... -c user.email=...`.
-- Decide, don't ask, for research, builds and experiments. Ask (or log to operator-needed) only for what leaves the machine or is hard to undo (push, deploy, money, credentials, deleting outside the repo).
+## 3. Stuck detection & recovery
 
-## 2b. Quota (every turn start, and before launching any sibling)
+Distinguish genuine lack of progress from legitimate long-running builds/tests, external waits, or environmental failures:
+- **Same failure twice:** State a root-cause hypothesis, test it, and change approach rather than retrying blindly.
+- **Three failed attempts:** Delegate if authorised (`team`), escalate to a different approach, or—if human input is required—log under `Operator-needed` and move on.
+- **Blocked is not stopped:** Continue independent backlog items; report `BLOCKED` only when no actionable item remains.
+- **No zero-progress turns:** Re-reading `GOAL.md`/plans without changing files or running a command, or polling a job with no state change, is a stuck turn—advance another item or end with `WAITING`.
+- **Repeated permission prompts (3x same class):** Stop approving one by one; fix the brief/allowlist or ask the user. A timed-out user prompt means "not yet"—never proceed on it.
+- **No scope drift:** Park out-of-contract ideas in `GOAL.md` under `## Later`.
 
-Run `QUOTA` if a quota source is configured (`TEAM_QUOTA_CMD` / `TEAM_QUOTA_FILE`); otherwise skip and treat a provider's own rate-limit error as the signal. Rules and thresholds are in `team/SKILL.md` "Quota rules". Short form: pick the chosen model with headroom, cheaper effort when TIGHT, nothing new on AVOID or OUT, `OVERFLOW_MODEL` only when all chosen models are out; if none is usable, do small work yourself or end with `WAITING` and the reset time. Siblings and any judge share a provider's windows.
+## 4. Delegation & waiting
 
-## 2c. Context hygiene (long sessions re-send everything every turn)
+- **Proportional delegation:** Only delegate when coordination pays off and your harness capabilities, user authorisation, and budgets allow it. Handle small or tightly coupled items yourself (e.g., work one agent can finish in under ~20 minutes). Use read-only subagents (if available) for bulk exploration; load `../team/SKILL.md` for independent parallel tracks or high-risk changes needing independent review.
+- **Worker boundaries:** Siblings never commit, push, or touch live configs. Verify and integrate yourself—`.team/result.md` is a claim, not evidence. Record each active sibling or job in `GOAL.md` (`## Running`).
+- **Waiting cleanly:** Run long jobs in the background when your harness supports it (log to a file, use completion notifications); never sleep-poll in a tight loop. Do other backlog items while waiting; when nothing else is actionable (or quota is exhausted), report `WAITING on <job>` (with reset time if rate-limited) and end the turn.
 
-- Never dump bulk output into context: redirect to a file, then `grep`, `tail -n 40` or a line range.
-- Read GOAL.md once per session, then by line range. Keep it short: collapse finished items to one line, history to `GOAL-log.md` (not re-read).
-- Send exploration and bulk reading to a read-only subagent if your harness supports it, or a sibling; take back a summary and paths.
-- Final messages stay under ~1.5 KB.
-- When the session has run long, end the turn with one line suggesting the user compact or restart the session (state is on disk in GOAL.md).
+## 5. Final message, completion & finish
 
-## 3. Stuck rules (finishing vs looping)
+Keep every turn's final message under ~1.5 KB:
+- **Status:** `PROGRESS n/m items` | `GOAL COMPLETE` | `BLOCKED: <human action>` | `WAITING on <job>`
+- **Evidence:** Exact verify command, exit code, key counts/output lines, changed paths, commit hashes (if any).
+- **Next & Operator-needed:** One next step; exact human actions or `none`.
 
-- Same failure twice: state a root-cause hypothesis, test it, change approach. Three failed fixes: delegate (section 4) or, if it needs a human, mark operator-needed and move on.
-- Blocked is not stopped: if an item waits on a human, take the next. Only when every remaining item is blocked, end the turn with the explicit blocked statement.
-- The same class of permission prompt three times for one sibling: stop approving one at a time. Change the mechanism (shorter brief, allow-list, relaunch) or ask the user. A timeout on a question means not yet; never proceed on it.
-- Re-reading GOAL.md, the plan or a handover with no file change, command or verify run is a stuck turn. Each turn must change or run something.
-- Polling a sibling (listing it, reading its output, re-reading result.md) with no state change since the last poll is a stuck turn: report `WAITING on <sibling>` with the reason and end the turn.
-- Quota exhausted mid-loop: end with `WAITING` and the reset time.
-- Two checkpoints in a row each closing under 10 percent of the remaining gap on an ambitious target: raise the stakes, re-brief, or change model or job description (Ambitious gated goal, Performance management).
-- No drift: ideas outside the contract go to a "later" list in GOAL.md.
+Report `GOAL COMPLETE` **only** when every backlog item is ticked, nothing is orphaned, high-risk changes received independent review (cross-family when available; state plainly if single-family or unavailable), and verification succeeded in **this** turn:
+- **Automated verifier exists:** Must run and pass this turn (pre-existing unrelated failures must be explicitly separated and documented, never hidden).
+- **No automated verifier / non-code artifact:** State the concrete manual/artifact check performed and what was not automatically tested; never fabricate test passes.
+- **Verifier cannot run or task is partially blocked:** Report `BLOCKED` or `PROGRESS`, never `GOAL COMPLETE`.
 
-## 4. Delegation (the user's chosen models)
-
-Judge per item; coordination costs more than it saves for small work.
-- Yourself: under ~20 minutes, or tightly coupled to what you hold in context.
-- A read-only subagent (if your harness has them): research, data probes, parameter sweeps, read-only audits, anything with no merge step. Give absolute output paths; verify artifacts yourself.
-- The `team` skill (load it, follow it exactly; standing approval, no cap): 2+ independent pieces of 20+ minutes, hard architecture/concurrency/security work, or a second pair of eyes on money, auth, stored data or a public API. Author on `AUTHOR_MODEL`, review on `REVIEW_MODEL`, `OVERFLOW_MODEL` only when all chosen models are out.
-- Siblings never commit, push or touch live configs. You verify and integrate; a `result.md` is a claim, not evidence.
-- Register each sibling or background job as a backlog line in GOAL.md (name, how to reach it, what it owes, how you will check it).
-
-## 5. Waiting without wasting turns
-
-Run long jobs in the background if your harness supports it (output to a log file, with a completion notification); otherwise run them directly and log to a file. Never sleep-wait or poll in a loop. Say what you are waiting on, do other backlog items first, and end the turn with `WAITING on <job>` when nothing else is doable. For a job that outlives the session, record in GOAL.md how to read its result.
-
-## 6. Final message of every turn (the judge or user reads this)
-
-Under ~1.5 KB, structured:
-- Status line: `PROGRESS n/m items` | `GOAL COMPLETE` | `BLOCKED: <what the human must do>` | `WAITING on <job>`.
-- Evidence: the verify command and its real result (exit code, test counts, a few output lines), paths changed, commit hashes; no adjectives.
-- Next: the one next step. Operator-needed: exact human actions, or none.
-
-Say `GOAL COMPLETE` only when: every backlog item is ticked; the verify command ran in THIS turn and passed (a marker without verification is a false completion); gates pass; nothing is orphaned (each unfinished thing is a running job, a backlog line or an operator-needed line); and a risky change had an independent review (cross-family when the user chose more than one). Impossible, or needs a decision only the user can make: `BLOCKED` with the reason.
-
-## 7. Finish
-
-Handover or shutdown requests: `references/handover-and-shutdown.md`. On completion: update GOAL.md with the verdict (done, evidence, what the operator must decide), clean up (stop only the agents and `track.py drop` only the tracks you started; remove scratch files), and pause any scheduled job you created.
-
-## Optional modes
-
-Full text (Trigger, Steps, Done-check, Cost): `team/references/optional-modes.md`. Four can be forced on at the gate; the rest apply by trigger or when the user names them. An applied mode gets one line, and every rule above stays on.
-
-Triggers: Reframe (vague goal) / Ambitious gated goal (big multiple, deletion or proof) / In-product feedback loops / Agent playtesting / Overnight contract (user leaving) / Entropy swarm (wide design space; asks first) / Named durable agents / Performance management / Calm rage dial.
-
-## Beyond the session (only when needed)
-
-Work that must outlive the chat needs a scheduler your harness provides (cron, scheduled tasks, CI). Use ONE job with a self-contained prompt: read GOAL.md, collect results, do the next item, update GOAL.md, commit, report in 5 lines; interval about 2x the longest normal step; pause it at the stop condition. An unattended run cannot ask: use operator-needed, and carry the gate's model choices (never choose models itself). Hermes: `references/adapters/hermes.md`.
+On completion: record the final verdict in `GOAL.md`, clean up only agents/tracks/scratch files you started, and pause any scheduled job you created. For handover/shutdown requests, follow `references/handover-and-shutdown.md`. For work outliving the session, use one scheduled job carrying `GOAL.md`'s verify command and resolved model choices, spaced so runs do not overlap (e.g., ~2x the typical step duration).
 
 ## Safety defaults
 
-Never touch production, live trading, brokers, credentials, live configs, real accounts, or any irreversible action (push, publish, deploy, deletion outside the repo, spending money) without explicit human confirmation; never set live flags; leave paper/sandbox processes unchanged unless told. Never run `approver.py` on untrusted repos or where credentials are reachable: auto-approved `python`/`pytest` executes worktree code. Project rules in GOAL.md, BACKLOG.md or the user's own instructions override anything looser. Honesty over looking finished: dead ends are results; fabricated output is never acceptable. Do not say a skill, loop or script works because you read it: run it, and say which parts you did not exercise.
+Never touch production systems, credentials, live external or financial accounts, real money, or irreversible actions (push, publish, deploy, deletion outside the repo) without explicit human confirmation. Never run `approver.py` with `--allow-exec` on untrusted repos or where credentials are reachable. Project rules in `GOAL.md` or user instructions override anything looser. Honesty over looking finished: dead ends are valid results, fabricated output is forbidden, and never claim a script or fix works without running it and stating what was not exercised.

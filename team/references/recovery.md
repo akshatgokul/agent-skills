@@ -19,7 +19,8 @@
 | An interactive sibling stalls on a yes/allow menu for every file | It was started before an allow-rule change, or the allow rules were narrowed. Restart it. Do not approve file by file. The only expected yes is the folder-trust prompt, once per new folder. |
 | Handing a worktree to a different CLI after a limit | Inventory first: `git status`, diff against the main folder, which copy is newer. Rebuild the worktree from the current main tree if other tracks have merged since it was created, and keep only the files the handover owns. Give the brief an explicit "finished / remaining" list, and leave the worktree compilable at each stop. |
 | `TRACK verify` passes suspiciously | The acceptance script must live INSIDE the track folder (`cd "$(dirname "$0")/.."`); a script in the main `.team/` silently tests the main folder (an unchanged build artifact size is the tell). Force a clean rebuild so stale test binaries cannot pass. |
-| Work is worse than expected | Fix the brief before switching model. If the same failure class repeats, run a performance review and scope-or-fire (`references/optional-modes.md`, Performance management). |
+| Work is worse than expected or same failure class repeats twice | Fix the brief before switching model. After 2 failed attempts on the same failure class, do **not** run a 3rd generic retry on the same brief/agent: ask a brief diagnostic question if helpful, then either (a) narrow the brief to one file/function and one exact failing check for a single focused round, or (b) log `RECEIPT`, stop the agent, and switch model/effort or take it over yourself. If that fails too, bring the user what was tried, the exact failure, and your best diagnosis. |
+| Sibling refuses the brief | Do **not** automatically re-route a refused task to another model/provider. Distinguish transient operational errors (crash, auth, rate limit, timeout) from legitimate refusals or permission restrictions: stop, record the refusal verbatim, and report it to the user. |
 
 ## Tracks
 
@@ -40,6 +41,7 @@ Never use `--force` to get past a refusal you haven't read: it deletes the work 
 
 - A regression test that rebuilds the previous version from `git archive HEAD` tests the right baseline only if that version was committed; otherwise build it from a snapshot taken before the change and say which baseline you used.
 - Match-the-reference work: take the target design from the reference's source or capture, not a plan's summary of it. A sibling's own screenshot saying "looks right" is not evidence.
+- **Combined acceptance after parallel tracks:** Passing `track.py verify` in isolation does not prove two applied tracks work together. After applying the last track, run the full acceptance command on the merged main folder and grep for duplicate symbol definitions.
 - If a track was built on a snapshot commit that main moved past, `apply` is unusable: copy by hand only after checking every target file in main still equals the track's base version (`git show <base>:<file>`), run the acceptance check on the merged tree, and record the base you checked against.
 
 ## Smoke test

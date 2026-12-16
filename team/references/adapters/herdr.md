@@ -35,7 +35,7 @@ hc wait tN --children all --timeout 120     # several; your address is required
 ```
 
 - One foreground wait per tool call. `reason: timeout` is a check-in: handle any blocked or finished sibling before waiting again. Do not use `--children any` (it misses a sibling that finished before the wait began).
-- Done means `<path>/.team/result.md` exists with a final status. Exit within about a minute with no changed files usually means refusal or error: `hc read impl --lines 100`, then re-route to another family.
+- Done means `<path>/.team/result.md` exists with a final status. An early exit with no changed files usually means an operational error or a model refusal: inspect `hc read impl --lines 100`. Retry/hand over only on operational errors (crash, rate limit); never automatically re-route a refusal to another provider—record it and report to the user.
 - `<hc>...</hc>` pings are late, out of order and repeated; judge by present state (`hc get`, `hc read`), not the ping, and ignore pings for terminals you killed. `hc wait` returns on every ping, so a waiter should poll for `result.md` instead of looping on `hc wait`.
 - A waiter's stop test must `json.loads` the `hc get --json` output and compare `state` to `idle` or `done`; a substring match fires on other fields while the sibling is still `working`.
 - Waiters die when the harness's gateway restarts and an interrupted turn never resumes: after a restart, list what lives (`hc ls`, your harness's process list) and relaunch the waiter.
@@ -46,13 +46,14 @@ hc wait tN --children all --timeout 120     # several; your address is required
 
 Read `hc read <name>` and decide per `references/permissions.md`. Approve once with `hc keys <name> enter` (a folder-trust dialog can start on "No, exit": `hc keys <name> down`, read again, then `enter`). Reject a numbered menu with `hc keys NAME down down down enter` (check the numbering first). Never `hc send --force` to a blocked sibling: the text can answer the dialog.
 
-`approver.py` (Windows, interactive terminals only; it exits with a message elsewhere) automates the "approve it yourself" cases:
+`approver.py` (Windows, interactive terminals only; exits with a message elsewhere) automates plainly safe prompts:
 
 ```bash
-APPROVER NAME --worktree '<path>' --timeout 1500      # run as a background job with a completion notice
+APPROVER NAME --worktree '<path>' --timeout 1500               # default: read-only commands only
+APPROVER NAME --worktree '<path>' --allow-exec --timeout 1500  # opt-in: also approves Python scripts/tests/python -c
 ```
 
-It logs to `<path>/.team/approver.log`, exits 0 when `result.md` appears, exits 2 `STOP needs review` on anything it will not approve (read it and decide), 3 when hc is unreachable. **It is an accident guard, not a sandbox.** It approves only one plainly safe, fully visible command; auto-approving `python script.py`, `pytest` or `python -c` still EXECUTES code the sibling wrote. Run it only on throwaway worktrees of repos you trust, where no credentials or real data are reachable; otherwise use accept-edits mode and answer prompts yourself, or a low-privilege account or container. Tests: `python -m unittest test_approver test_approver_edge` in `scripts/`. Tell each interactive writer in the brief: "Run ONE simple single-line command at a time: no chaining, pipes, redirection or multi-line code; for anything longer write a script into .team/ and run it." A STOP on a chained line is the signal to send one correction, not to approve. Handing a worktree to a different CLI after a limit: rename the old `.team/result.md` first (the approver exits at once when it exists).
+It logs to `<path>/.team/approver.log`, exits 0 when `result.md` appears, exits 2 `STOP needs review` on anything it will not approve (read it and decide), 3 when hc is unreachable. **It is an accident guard, not a sandbox.** By default it auto-approves only read-only inspection commands (`ls`, `cat`, `git status/diff/log`, `python --version`). Pass `--allow-exec` only on throwaway worktrees of repos you trust where no credentials or real data are reachable, because it executes code the sibling wrote. Otherwise keep default read-only mode (or accept-edits mode) and answer test-execution prompts yourself, or run in a container/low-privilege account. Tests: `python -m unittest test_approver test_approver_edge` in `scripts/`. Tell each interactive writer in the brief: "Run ONE simple single-line command at a time: no chaining, pipes, redirection or multi-line code; for anything longer write a script into .team/ and run it." A STOP on a chained line is the signal to send one correction, not to approve. Handing a worktree to a different CLI after a limit: rename the old `.team/result.md` first (the approver exits at once when it exists).
 
 ## Receipts and cleanup
 

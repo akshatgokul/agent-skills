@@ -149,6 +149,30 @@ class Quota(unittest.TestCase):
         out = json.loads(pr.call_args[0][0])
         self.assertEqual(out["tools"]["claude"]["status"], "OK")
 
+    def test_malformed_quota_entries_become_unknown_not_crash(self):
+        bad = {
+            "claude": "not-a-dict",
+            "gemini": {"windows": "not-a-list"},
+            "grok": {"windows": [{"pct": "oops"}, {"id": "5h", "pct": "bad"}]},
+        }
+        res = Q.summarize(bad)
+        self.assertEqual(res["claude"]["status"], "UNKNOWN")
+        self.assertEqual(res["gemini"]["status"], "UNKNOWN")
+        self.assertEqual(res["grok"]["status"], "OK")  # non-numeric pct defaults safely to 0 without crashing
+
+    def test_stale_quota_file_adds_staleness_advice(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "q.json")
+            with open(f, "w", encoding="utf-8") as fh:
+                json.dump(data(claude=[win("5h", 10)]), fh)
+            old = time.time() - 7200
+            os.utime(f, (old, old))
+            rc, text = self._main("--json", env={"TEAM_QUOTA_FILE": f})
+        out = json.loads(text)
+        self.assertEqual(rc, 0)
+        self.assertIn("STALE", out["source"])
+        self.assertTrue(any("stale" in a.lower() for a in out["advice"]), out["advice"])
+
 
 class SelfRemember(unittest.TestCase):
     def test_atomic_roundtrip_and_no_leftovers(self):
@@ -269,6 +293,24 @@ class PreflightMain(unittest.TestCase):
             self.assertEqual(v, "1.2.3")
             self.assertTrue(line.startswith(name))
             self.assertNotRegex(line, r"gpt-?\d|grok-\d|gemini-\d")
+
+    def test_timed_out_cli_reported_as_unverified(self):
+        def fake_version(p):
+            if p == "claude":
+                P.TIMED_OUT.add("claude")
+                return None
+            return {"git": "2.40.0", "codex": "1.0.0"}.get(p)
+        out = io.StringIO()
+        with mock.patch.object(P, "version", side_effect=fake_version), mock.patch.object(P, "run", return_value=None), \
+                mock.patch.object(P, "help_for", return_value=""), mock.patch.object(P, "agy_models", return_value=None), \
+                mock.patch.object(P.shutil, "which", return_value=None), \
+                mock.patch.object(P, "RECORD", P.Path(tempfile.gettempdir()) / "no-such-smoke.json"), \
+                contextlib.redirect_stdout(out):
+            rc = P.main([])
+        text = out.getvalue()
+        self.assertEqual(rc, 0, text)
+        self.assertIn("unverified=claude", text)
+        self.assertIn("timed out", text)
 
 
 if __name__ == "__main__":
