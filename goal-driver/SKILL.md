@@ -7,7 +7,7 @@ description: "Use when given a long or multi-step task or a /goal. Drives it to 
 
 Trigger: the user states a goal (Hermes: `/goal <text>`) or any task of more than a few steps. Covers contract, plan, execution, delegation, verification and a final report a reviewer or judge loop can accept. Works in any harness on Windows, macOS or Linux; harness mechanics live in `references/adapters/` (Hermes: `/goal` loop, judge, cron).
 
-Paths: `<team>` is the folder where the `team` skill is installed (scripts run relative to it); `QUOTA` = `python <team>/scripts/quota.py` (optional; exits 0 with "not configured" when no quota source is set). Own files: `references/goal-template.md`, `references/handover-and-shutdown.md`.
+Paths: `team` is a sibling skill that sits alongside `goal-driver`: `../team/` relative to this `goal-driver/` folder, or `<skills-dir>/team/` from a project repo. `<team>` is that folder, and every `team/...` path in this file (`team/SKILL.md`, `team/references/...`) means `<team>/...`, never a path relative to your current directory. Scripts run as `python <team>/scripts/<name>.py`. If `<team>` is missing, install it next to this skill first (repo README, "Installation"). `QUOTA` = `python <team>/scripts/quota.py` (optional; exits 0 with "not configured" when no quota source is set). Own files: `references/goal-template.md`, `references/handover-and-shutdown.md`.
 
 Canonical rules: `team/SKILL.md` (Quota rules, Workflow), modes `team/references/optional-modes.md`, gate `team/references/gate.md`.
 
