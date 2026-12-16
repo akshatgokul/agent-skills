@@ -449,8 +449,12 @@ class Content(Base):
 
     def test_exec_bit(self):
         self.new("x"); w = self.wt("x")
-        write(w, "run.sh", "#!/bin/sh\n"); git("add", "run.sh", cwd=w)
-        git("update-index", "--chmod=+x", "run.sh", cwd=w)
+        write(w, "run.sh", "#!/bin/sh\n")
+        if os.name != "nt":
+            os.chmod(w / "run.sh", 0o755)
+        else:
+            git("add", "run.sh", cwd=w)
+            git("update-index", "--chmod=+x", "run.sh", cwd=w)
         self.verify_apply("x")
         target = self.root / "run.sh"
         self.assertTrue(target.exists())
