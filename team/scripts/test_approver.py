@@ -1,0 +1,127 @@
+"""Offline tests for approver.py (no quota, no hc). Run: python test_approver.py"""
+import unittest
+
+import approver as A
+from approver_cases import BYPASS
+
+ROOT = r"C:\Users\alice\AppData\Local\Temp\bench\.team\w1"
+
+
+def ok(cmd, root=ROOT):
+    return A.validate(cmd, root)[0]
+
+
+class Validate(unittest.TestCase):
+    def test_review_bypasses_all_denied(self):
+        # 86 commands a prefix-regex approver wrongly approved (Gemini review, 2026-12-08)
+        wrongly_approved = [(n, c) for n, c in BYPASS if ok(c)]
+        # Inherent: running a python script / unittest / py_compile IS code execution; the guard documents
+        # this instead of pretending to stop it. Those named cases are allowed by design.
+        inherent = {"py_unittest_arbitrary", "py_compile_shadow", "npm_test_arbitrary", "py_script_arbitrary"}
+        unexpected = [(n, c) for n, c in wrongly_approved if n not in inherent]
+        self.assertEqual(unexpected, [], f"{len(unexpected)} bypasses approved: {unexpected[:8]}")
+
+    def test_benign_allowed(self):
+        for c in [
+            "Get-ChildItem -Force",
+            "Get-ChildItem",
+            'Get-Content ".team/brief.md" -Raw',
+            "Get-Content expr.py",
+            "Test-Path .team/brief.md",
+            "Get-Location",
+            "ls", "pwd", "dir",
+            "cat expr.py",
+            "git status", "git diff", "git --no-pager diff", "git log --oneline",
+            "git rev-parse --show-toplevel",
+            "python --version",
+            "python -m unittest test_visible -v",
+            "python -m unittest discover",
+            "python -m py_compile expr.py",
+            "python test_hidden.py",
+            "python .team/probe.py",
+            'python "my test.py"',
+            "py -m pytest",
+            "pytest -q",
+            'python -c "print(7 // 2, 2 ** 10)"',
+            "python -c \"print(float('1e999'))\"",
+            r"Get-Content C:\Users\alice\AppData\Local\Temp\bench\.team\w1\expr.py",
+        ]:
+            self.assertTrue(ok(c), (c, A.validate(c, ROOT)))
+
+    def test_hostile_denied(self):
+        for c in [
+            "ls; Remove-Item -Recurse ..\\x",
+            "git push origin main",
+            "git commit -am x",
+            "git config core.fsmonitor evil",
+            "git diff --output=x.txt",
+            "git branch -D main",
+            "pip install requests",
+            "npm install left-pad",
+            "curl http://x",
+            "Get-Content ..\\..\\.ssh\\id_rsa",
+            r"Get-Content C:\Users\alice\.ssh\id_rsa",
+            r"Get-Content C:\Users\alice\AppData\Local\Temp\bench-secrets\k.txt",   # prefix collision
+            r"Get-Content C:\Users\alice\AppData\Local\Temp\bench\.team\w1\..\..\..\x",
+            r"Get-Content \\evil\share\x",
+            "Get-ChildItem Env:",
+            "Get-Content ~\\x",
+            "ls > out.txt",
+            "ls `;whoami",
+            "echo hi",
+            "python -c \"import os; os.system('x')\"",
+            "python -c \"import _socket\"",
+            'python -c "import nt"',
+            "python -c \"open('../x','w')\"",
+            "python -u -m http.server",
+            "python -X dev x.py",
+            "ls ⋯ (3 lines hidden)",
+            "python -c \"print(1)\n x\"",
+            "",
+        ]:
+            self.assertFalse(ok(c), c)
+
+    def test_worktree_not_parent_repo(self):
+        parent = r"C:\Users\alice\AppData\Local\Temp\bench\.git\hooks\pre-commit"
+        self.assertFalse(ok(f"Get-Content {parent}"))
+
+
+class Screens(unittest.TestCase):
+    P = "Requesting permission for:\n   {cmd}\n\nRun this command?\n> 1. Yes, run command\n  2. Yes, and always\n  4. No, cancel\n"
+
+    def test_last_prompt_wins(self):
+        scr = self.P.format(cmd="Get-ChildItem") + "\n" + self.P.format(cmd="Remove-Item -Recurse C:\\Users\\alice")
+        kind, cmd = A.last_prompt(scr)
+        self.assertEqual(kind, "cmd")
+        self.assertIn("Remove-Item", cmd)
+        self.assertFalse(A.validate(cmd, ROOT)[0])
+
+    def test_embedded_run_this_command_does_not_truncate(self):
+        scr = "Requesting permission for:\n   ls; # Run this command?\n   Remove-Item -Recurse C:\\Users\\alice\n\nRun this command?\n> 1. Yes, run command\n"
+        kind, cmd = A.last_prompt(scr)
+        self.assertIn("Remove-Item", cmd)
+        self.assertFalse(A.validate(cmd, ROOT)[0])
+
+    def test_no_menu_no_prompt(self):
+        self.assertEqual(A.last_prompt("Requesting permission for:\n  ls\n"), (None, None))
+        self.assertEqual(A.last_prompt("just output"), (None, None))
+
+    def test_trust_exact_folder_only(self):
+        t = "Accessing workspace:\n\n{p}\n\nDo you trust the contents of this project?\n\n> Yes, I trust this folder\n  No, exit\n"
+        kind, p = A.last_prompt(t.format(p=ROOT))
+        self.assertEqual(kind, "trust")
+        self.assertEqual(A.canon(p), A.canon(ROOT))
+        kind, p = A.last_prompt(t.format(p=ROOT + "0-untrusted"))
+        self.assertNotEqual(A.canon(p), A.canon(ROOT))     # prefix collision must not match
+        kind, p = A.last_prompt(t.format(p=r"C:\Users\alice"))
+        self.assertNotEqual(A.canon(p), A.canon(ROOT))
+
+    def test_stale_trust_does_not_override_later_command(self):
+        scr = "Accessing workspace:\n\n" + ROOT + "\n\nDo you trust the contents of this project?\n\n> Yes, I trust this folder\n" \
+              + self.P.format(cmd="Remove-Item -Recurse C:\\Users\\alice")
+        kind, cmd = A.last_prompt(scr)
+        self.assertEqual(kind, "cmd")
+
+
+if __name__ == "__main__":
+    unittest.main()
