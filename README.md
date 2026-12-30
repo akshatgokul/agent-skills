@@ -2,6 +2,8 @@
 
 Give coding agents long-running tasks without constant supervision. Coordinate multiple agents in isolated Git worktrees, verify their output before it touches your working directory, recover interrupted sessions, and keep control over models, history, and safety boundaries.
 
+`agent-skills` is a metaharness-style setup packaged as portable skills: one coordinating agent splits the work, sends it to isolated workers and checks what comes back. It runs inside the agent you already use (Claude Code, Codex, Hermes and others) rather than replacing it. See [Architecture](#architecture).
+
 Requires only **Python 3.10+** (standard library, zero third-party Python packages) and **Git** on Windows, macOS, and Linux. Nothing hardcodes a model ID, provider, API key, or harness.
 
 ## Why this exists
@@ -101,7 +103,85 @@ Next: none
 Operator-needed: none
 ```
 
-## How verification and isolation work
+## Architecture
+
+The coordinator decides the shape of the work while it runs: solo or parallel, how many workers, whether to review, when to change approach. The rules for those decisions are Markdown (`SKILL.md`). The checks on the results are Python scripts.
+
+```mermaid
+flowchart TD
+    U[You] --> G["goal-driver<br/>GOAL.md: outcome, verify command, backlog"]
+    G -->|small or coupled work| S[Coordinator does it]
+    G -->|parallel or high-risk work| T["team<br/>coordinator splits the work"]
+    T --> A["Worker A<br/>own worktree"]
+    T --> B["Worker B<br/>own worktree"]
+    A --> V["track.py check + verify"]
+    B --> V
+    V -->|when warranted| R["Reviewer<br/>different model family if available"]
+    V --> M["track.py apply<br/>uncommitted changes in your tree"]
+    R --> M
+    M --> C[Full check on the combined tree]
+    S --> C
+    C --> G
+```
+
+### Where this sits among swarm designs
+
+Letta's [Studying Swarm Architectures](https://www.letta.com/blog/studying-swarm-architectures/) compares three:
+
+- **Message Board:** agents coordinate by posting to shared channels.
+- **Metaharness:** a persistent orchestrator delegates to a pool of isolated workers.
+- **Dynamic Workflows:** the orchestrator writes a program that spawns the workers.
+
+`agent-skills` is closest to Metaharness:
+
+| | agent-skills |
+|---|---|
+| Orchestrator | A live agent following the skill, not a generated workflow script |
+| Workers | Separate agents, each in its own Git worktree |
+| Communication | Brief in, `.team/result.md` out. Workers don't message each other or spawn agents |
+| Shared state | `GOAL.md` and `.team/` on disk, so work survives restarts |
+| Acceptance | A worker's report is a claim; `track.py verify` checks the files before `apply` |
+| Models | You choose; author and reviewer can come from different vendors |
+
+The trade-off: one worker's discovery reaches another only when the coordinator relays it. In Letta's benchmarks, their Metaharness implementation scored well below the other two designs. This repo has not been benchmarked against any of them.
+
+### Layers
+
+1. **Contract** (`goal-driver`): `GOAL.md`, a verified chunk each turn, stuck detection, handover.
+2. **Coordination** (`team`): briefs, ownership paths, review, integration.
+3. **Enforcement** (scripts): `track.py` isolates and gates changes, `preflight.py` detects CLIs, `receipt.py` records which model ran, `quota.py` reads usage limits.
+4. **Runners** (adapters): [native subagents](team/references/adapters/native-subagents.md), [tmux](team/references/adapters/tmux.md) or [Herdr](team/references/adapters/herdr.md). Hermes users can add its [`/goal` loop and cron](goal-driver/references/adapters/hermes.md).
+
+### Model roles
+
+`author` writes and `review` reviews. `judge`, `overflow` and `never-judge` are optional. Single-agent work uses your current model without asking. Details: [gate.md](team/references/gate.md).
+
+### Patterns
+
+| Pattern | What happens |
+|---|---|
+| Arena | Several candidates; pick a base and graft in the best parts of the others |
+| Interrogate | Reviewers try to break a change; only findings reproduced by a run count |
+| Panel | Two model families answer a hard-to-reverse question independently |
+| Advisor checkpoint | A short read-only second opinion when stuck or before finishing |
+| Bake-off | The same brief to several models, graded by hidden tests |
+
+Details: [patterns.md](team/references/patterns.md) and [routing.md](team/references/routing.md).
+
+### Optional modes
+
+Off unless their trigger applies or you name them ([optional-modes.md](team/references/optional-modes.md)).
+
+| Mode | Use it when |
+|---|---|
+| Reframe | The goal is vague or the domain unfamiliar |
+| Ambitious gated goal | The target is large, or progress has stalled on small tweaks |
+| In-product feedback & playtesting | A UI, game or stateful app has bugs that tests miss |
+| Overnight contract | Work continues while you are away |
+| Parallel prototypes | The design space is wide |
+| Named durable agents | The same specialist role keeps recurring |
+
+### Isolation and the verify gate
 
 `team/scripts/track.py` isolates each parallel worker in `.team/<name>` via Git worktrees hidden through `.git/info/exclude` (never modifying `.gitignore`, your branch, index, or stash):
 
